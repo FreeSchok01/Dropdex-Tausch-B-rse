@@ -31,6 +31,7 @@ import re
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 import requests
@@ -84,6 +85,9 @@ RARITY_NODE_RE = re.compile(
 )
 SLOT_ONLY_RE = re.compile(r"^(\d+)\s*/\s*(\d+)$")
 PROGRESS_ONE_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s*[·•|\-–]?\s*(\d+)\s*%$")
+# Aktuelles Dropdex-Profil: Deck-Kopfzeile wird inzwischen kompakt als
+# "32/32 ✓" bzw. "27/28" statt "32/32 · 100%" ausgegeben.
+PROGRESS_COMPACT_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s*(?:✓|✔|✅)$")
 PCT_RE = re.compile(r"^[·•|\-–]?\s*(\d+)\s*%$")
 COUNT_ONLY_RE = re.compile(r"^\s*×\s*(\d+)\s*$")
 NAME_COUNT_RE = re.compile(r"^(.*?)\s*×\s*(\d+)\s*$")
@@ -217,6 +221,11 @@ def _match_progress(nodes: List[str], i: int) -> Optional[Tuple[int, int, int, i
         pm = PCT_RE.match(nodes[j])
         if pm:
             return int(m.group(1)), int(m.group(2)), int(pm.group(1)), j - i + 1
+    compact = PROGRESS_COMPACT_RE.match(s)
+    if compact:
+        owned, total = int(compact.group(1)), int(compact.group(2))
+        pct = round((owned / total) * 100) if total else 0
+        return owned, total, pct, 1
     return None
 
 
@@ -291,7 +300,9 @@ def resolve_image_url(src: Optional[str], base: str = "https://dropdex.de") -> O
 def _find_profile_total(nodes: List[str]) -> Optional[int]:
     """Liest 'N Karten' aus dem Profilkopf (z. B. '2.514' + 'Karten')."""
     for i, s in enumerate(nodes[:200]):
-        m = re.fullmatch(r"([\d.,]+)\s*Karten", s)
+        # Dropdex fasst die Profil-Metadaten inzwischen teils in EINEN Textknoten:
+        # "@freeschok · 5.390 Karten · 138 Streamer entdeckt ...".
+        m = re.search(r"(?<![\d])([\d][\d.,]*)\s*Karten\b", s, flags=re.IGNORECASE)
         if m:
             digits = re.sub(r"\D", "", m.group(1))
             return int(digits) if digits else None
@@ -322,6 +333,19 @@ def parse_nodes(raw_nodes: List[str]) -> Dict[str, Any]:
             continue
 
         prog = _match_progress(nodes, i)
+        # Unvollständige Decks zeigen Dropdex teils nur als "27/28" ohne Häkchen/Prozent.
+        # Als Deck-Kopfzeile werten wir dieses Muster nur, wenn bereits ein neuer Decktitel
+        # gesammelt wurde und danach unmittelbar die erste Karten-Seltenheit/Badge folgt.
+        if prog is None and pending and SLOT_ONLY_RE.match(s) and i + 1 < n:
+            look = i + 1
+            while look < n and nodes[look].startswith(IMG_SENTINEL):
+                look += 1
+            next_node = nodes[look] if look < n else ""
+            if RARITY_NODE_RE.match(next_node) or BADGE_RE.match(next_node):
+                compact = SLOT_ONLY_RE.match(s)
+                owned_hdr, total = int(compact.group(1)), int(compact.group(2))
+                if total > 0 and owned_hdr <= total:
+                    prog = (owned_hdr, total, round(owned_hdr / total * 100), 1)
         if prog:
             owned_hdr, total, pct, used = prog
             title, streamer = _split_title(pending)
@@ -672,6 +696,24 @@ def normalize_url(url_or_id: str) -> str:
     return f"https://dropdex.de/de/u/{url_or_id}"
 
 
+def collection_url(url_or_id: str) -> str:
+    """Erzwingt bei Dropdex-Profilen die Sammlungsansicht, in der die Kartenslots stehen.
+
+    Gespeicherte Profil-Links zeigen häufig nur /de/u/<name>. Die sichtbaren Kartenbestände
+    liegen aber im Profil-Tab `collection`. Einen evtl. einzelnen `deck`-Filter entfernen wir,
+    damit der Matcher immer die komplette Sammlung vergleicht.
+    """
+    url = normalize_url(url_or_id)
+    parts = urlsplit(url)
+    if parts.netloc.lower().endswith("dropdex.de") and re.search(r"/de/u/[^/]+/?$", parts.path):
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                 if k not in {"tab", "deck"}]
+        query.append(("tab", "collection"))
+        return urlunsplit((parts.scheme or "https", parts.netloc or "dropdex.de",
+                           parts.path, urlencode(query), ""))
+    return url
+
+
 @st.cache_data(ttl=90, show_spinner=False)
 def fetch_page(url: str) -> str:
     """Lädt eine öffentliche Dropdex-Profilseite mit Browser-ähnlichen Request-Headern.
@@ -680,7 +722,7 @@ def fetch_page(url: str) -> str:
     gesetzt werden können. Danach wird das eigentliche Profil geladen. Challenge-/Fehlerseiten
     werden nicht als erfolgreiche Profildaten zwischengespeichert.
     """
-    url = normalize_url(url)
+    url = collection_url(url)
     origin_match = re.match(r"^(https?://[^/]+)", url)
     origin = origin_match.group(1) if origin_match else "https://dropdex.de"
     headers = {
@@ -777,12 +819,39 @@ def build_layers(raw: str, force_text: bool = False) -> Dict[str, Dict[str, Any]
     return layers
 
 
+def _layer_completeness(layer: Dict[str, Any]) -> Optional[bool]:
+    """Prüft die geparste Kopienzahl gegen den Profilzähler, sofern Dropdex ihn liefert."""
+    expected = layer.get("profile_total")
+    if expected is None:
+        return None
+    actual = sum(int(c.get("count", 0) or 0) for c in layer.get("cards", []))
+    return actual >= int(expected)
+
+
 def pick_layer(l1: Dict[str, Dict[str, Any]], l2: Dict[str, Dict[str, Any]]) -> Optional[str]:
-    """Nimmt die erste Schicht, die bei BEIDEN Spielern Karten geliefert hat (gleiche ID-Logik)."""
+    """Wählt die vollständigste gemeinsame Parser-Schicht statt blind PAGE zu bevorzugen.
+
+    Wenn Dropdex eine Gesamtzahl im Profil ausgibt, werden unvollständige Schichten nicht
+    für einen Tauschvergleich verwendet. Das verhindert falsche Angebote aus nur teilweise
+    geladenen Streamer-/Deck-Gruppen.
+    """
+    candidates = []
     for name in ("PAGE", "RSC", "NEXT_DATA"):
-        if l1.get(name, {}).get("cards") and l2.get(name, {}).get("cards"):
-            return name
-    return None
+        a, b = l1.get(name, {}), l2.get(name, {})
+        ca, cb = a.get("cards", []), b.get("cards", [])
+        if not ca or not cb:
+            continue
+        complete_a, complete_b = _layer_completeness(a), _layer_completeness(b)
+        if complete_a is False or complete_b is False:
+            continue
+        score = (
+            int(complete_a is True) + int(complete_b is True),
+            min(len(ca), len(cb)),
+            len(ca) + len(cb),
+            -("PAGE", "RSC", "NEXT_DATA").index(name),
+        )
+        candidates.append((score, name))
+    return max(candidates, default=(None, None))[1]
 
 
 # ----------------------------------------------------------------------------
@@ -3667,7 +3736,21 @@ def load_profile_layers(url: str) -> Dict[str, List[Dict[str, Any]]]:
     layers = build_layers(raw)
     result = {name: lay["cards"] for name, lay in layers.items() if lay.get("cards")}
     if result:
-        return result
+        complete = {
+            name: cards for name, cards in result.items()
+            if _layer_completeness(layers[name]) is not False
+        }
+        if complete:
+            return complete
+        best_name = max(result, key=lambda name: len(result[name]))
+        best_layer = layers[best_name]
+        expected = best_layer.get("profile_total")
+        actual = sum(int(c.get("count", 0) or 0) for c in result[best_name])
+        raise RuntimeError(
+            f"Die Sammlung ist nur teilweise geladen: {actual:,} von {int(expected):,} Karten. "
+            "Dropdex zeigt offenbar zunächst nur geöffnete Streamer-/Deck-Gruppen. "
+            "Ein Tauschvergleich wurde deshalb aus Sicherheitsgründen nicht gestartet."
+        )
 
     title_match = re.search(r"<title[^>]*>(.*?)</title>", raw, flags=re.IGNORECASE | re.DOTALL)
     page_title = html_lib.unescape(re.sub(r"\s+", " ", title_match.group(1))).strip() if title_match else "unbekannt"
@@ -4272,7 +4355,7 @@ def get_raw_input(label: str, url: str, pasted: str, uploaded) -> Tuple[str, boo
         return raw, not looks_like_html(raw), f"Datei „{uploaded.name}“"
     if pasted and pasted.strip():
         return pasted, not looks_like_html(pasted), "eingefügter Text"
-    norm = normalize_url(url)
+    norm = collection_url(url)
     return fetch_page(norm), False, norm
 
 
