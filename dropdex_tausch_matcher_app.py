@@ -7,7 +7,7 @@ die dem anderen komplett fehlen (0 Stück).
 
 Warum die alte Version fehlschlug:
   dropdex.de nutzt den Next.js *App Router*. Der hat KEIN `__NEXT_DATA__`-Script mehr.
-  Die Kartendaten stehen direkt als fertiges HTML im Seitenquelltext:
+  Die Kartendaten können im gerenderten HTML, in Next.js-Streaming-Templates oder im RSC-Datenstrom stehen:
 
       Deckname  von  Streamer      9/27 · 33%
       Common  🤖 KI  1/27  Headset  ×2      (Karte besitzt: Seltenheit, Slot, Name, ×Anzahl)
@@ -72,7 +72,9 @@ RARITY_LABEL_DE = {
 }
 UNOWNED_MARKS = ("❔", "❓")
 
-SKIP_TAGS = {"script", "style", "noscript", "template", "svg", "title"}
+# Next.js kann Karten während des Streamings in <template>-Blöcken ausliefern.
+# Diese Inhalte müssen wir mitlesen; Scripts/Styles bleiben weiterhin ausgeschlossen.
+SKIP_TAGS = {"script", "style", "noscript", "svg", "title"}
 IMG_SENTINEL = "\x00IMG\x00"
 
 BADGE_RE = re.compile(r"^(?:🤖|🔞|📦|✨|KI|18\+|Produktplatzierung|\s)+$")
@@ -432,15 +434,75 @@ def parse_nodes(raw_nodes: List[str]) -> Dict[str, Any]:
 # 3) Zusatz-Schichten (Fallbacks): Next.js RSC-Stream und altes __NEXT_DATA__
 # ----------------------------------------------------------------------------
 
-def rsc_to_nodes(raw_html: str) -> List[str]:
-    """Best-Effort: rekonstruiert Textknoten aus dem App-Router-Datenstrom (self.__next_f.push)."""
-    chunks = re.findall(r'self\.__next_f\.push\(\[1,(".*?")\]\)', raw_html, flags=re.S)
-    text = ""
-    for c in chunks:
-        try:
-            text += json.loads(c)
-        except Exception:
+def _extract_next_flight_chunks(raw_html: str) -> List[str]:
+    """Liest Next.js-App-Router-Chunks auch dann, wenn der Inhalt escaped Anführungszeichen enthält.
+
+    Die alte Regex stoppte bereits beim ersten escaped \" innerhalb des Flight-Strings.
+    Wir suchen deshalb die komplette JSON-Klammerstruktur und respektieren String-Escapes.
+    """
+    marker = "self.__next_f.push("
+    chunks: List[str] = []
+    pos = 0
+
+    while True:
+        marker_pos = raw_html.find(marker, pos)
+        if marker_pos < 0:
+            break
+
+        start = marker_pos + len(marker)
+        while start < len(raw_html) and raw_html[start].isspace():
+            start += 1
+        if start >= len(raw_html) or raw_html[start] != "[":
+            pos = start
             continue
+
+        depth = 0
+        in_string = False
+        escaped = False
+        end = -1
+        for i in range(start, len(raw_html)):
+            ch = raw_html[i]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+
+            if ch == '"':
+                in_string = True
+            elif ch in "[{":
+                depth += 1
+            elif ch in "]}":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+
+        if end < 0:
+            break
+
+        try:
+            payload = json.loads(raw_html[start:end + 1])
+            if isinstance(payload, list) and len(payload) >= 2 and payload[0] == 1:
+                if isinstance(payload[1], str):
+                    chunks.append(payload[1])
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pass
+        pos = end + 1
+
+    return chunks
+
+
+def rsc_to_nodes(raw_html: str) -> List[str]:
+    """Best-Effort: rekonstruiert Textknoten aus dem Next.js-App-Router-Datenstrom."""
+    chunks = _extract_next_flight_chunks(raw_html)
+    if not chunks:
+        return []
+
+    text = "".join(chunks)
     rows: Dict[str, Any] = {}
     for line in text.split("\n"):
         m = re.match(r"^([0-9a-fA-F]+):(.*)$", line)
@@ -448,29 +510,29 @@ def rsc_to_nodes(raw_html: str) -> List[str]:
             continue
         try:
             rows[m.group(1)] = json.loads(m.group(2))
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             continue
 
     out: List[str] = []
     buf: List[str] = []
-    budget = [400000]
+    budget = [500000]
 
     def flush() -> None:
         if buf:
-            t = re.sub(r"\s+", " ", "".join(buf)).strip()
-            if t:
-                out.append(t)
+            value = re.sub(r"\s+", " ", "".join(buf)).strip()
+            if value:
+                out.append(value)
             buf.clear()
 
-    def walk(x: Any, depth: int = 0) -> None:
+    def walk(value: Any, depth: int = 0) -> None:
         budget[0] -= 1
         if budget[0] < 0 or depth > 200:
             return
-        if isinstance(x, str):
-            if x.startswith("$$"):
-                buf.append(x[1:])
-            elif x.startswith("$"):
-                ref = x[1:]
+        if isinstance(value, str):
+            if value.startswith("$$"):
+                buf.append(value[1:])
+            elif value.startswith("$"):
+                ref = value[1:]
                 if ref[:1] in ("L", "@"):
                     ref = ref[1:]
                 if re.fullmatch(r"[0-9a-fA-F]+", ref) and ref in rows:
@@ -478,26 +540,31 @@ def rsc_to_nodes(raw_html: str) -> List[str]:
                     walk(rows[ref], depth + 1)
                     flush()
             else:
-                buf.append(x)
-        elif isinstance(x, (int, float)) and not isinstance(x, bool):
-            buf.append(str(x))
-        elif isinstance(x, list):
-            if len(x) >= 4 and x[0] == "$":
+                buf.append(value)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            buf.append(str(value))
+        elif isinstance(value, list):
+            if len(value) >= 4 and value[0] == "$":
                 flush()
-                props = x[3]
+                props = value[3]
                 if isinstance(props, dict) and "children" in props:
                     walk(props["children"], depth + 1)
                 flush()
             else:
-                for item in x:
+                for item in value:
                     walk(item, depth + 1)
+        elif isinstance(value, dict):
+            # In Flight payloads können Properties verschachtelt sein. Nur Text-/Children-Pfade
+            # rekursiv lesen, damit keine internen Objektkeys als Kartennamen ausgegeben werden.
+            if "children" in value:
+                walk(value["children"], depth + 1)
 
     try:
         if "0" in rows:
             walk(rows["0"])
         else:
-            for k in rows:
-                walk(rows[k])
+            for key in rows:
+                walk(rows[key])
         flush()
     except Exception:
         pass
@@ -605,24 +672,86 @@ def normalize_url(url_or_id: str) -> str:
     return f"https://dropdex.de/de/u/{url_or_id}"
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=90, show_spinner=False)
 def fetch_page(url: str) -> str:
+    """Lädt eine öffentliche Dropdex-Profilseite mit Browser-ähnlichen Request-Headern.
+
+    Eine Session holt zuerst die öffentliche Einstiegsseite ab, damit notwendige Cookies
+    gesetzt werden können. Danach wird das eigentliche Profil geladen. Challenge-/Fehlerseiten
+    werden nicht als erfolgreiche Profildaten zwischengespeichert.
+    """
+    url = normalize_url(url)
+    origin_match = re.match(r"^(https?://[^/]+)", url)
+    origin = origin_match.group(1) if origin_match else "https://dropdex.de"
     headers = {
-        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": (
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,"
+            "image/apng,*/*;q=0.8"
+        ),
         "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-User": "?1",
     }
-    last_err: Optional[Exception] = None
-    for _ in range(2):
+
+    last_error: Optional[Exception] = None
+    with requests.Session() as session:
+        session.headers.update(headers)
+        # Homepage-Aufruf übernimmt ggf. notwendige Session-Cookies. Ein Fehler dabei ist
+        # nicht fatal: manche Deployments erlauben den Profilaufruf direkt.
         try:
-            resp = requests.get(url, headers=headers, timeout=20)
-            resp.raise_for_status()
-            resp.encoding = "utf-8"
-            return resp.text
-        except requests.RequestException as e:  # noqa: PERF203
-            last_err = e
-    raise RuntimeError(f"Fehler beim Laden von {url}: {last_err}")
+            session.get(f"{origin}/de", timeout=(8, 15), allow_redirects=True)
+        except requests.RequestException:
+            pass
+
+        for attempt in range(2):
+            try:
+                response = session.get(
+                    url,
+                    headers={"Referer": f"{origin}/de/"},
+                    timeout=(8, 25),
+                    allow_redirects=True,
+                )
+                response.raise_for_status()
+                response.encoding = "utf-8"
+                body = response.text or ""
+                if len(body) < 500:
+                    raise RuntimeError(
+                        f"Dropdex hat nur eine sehr kurze Antwort geliefert ({len(body)} Zeichen)."
+                    )
+
+                low = body[:50000].lower()
+                challenge_markers = (
+                    "cf-chl-", "just a moment...", "checking your browser",
+                    "verify you are human", "enable javascript and cookies to continue",
+                )
+                if any(marker in low for marker in challenge_markers):
+                    raise RuntimeError(
+                        "Dropdex zeigt dem Server einen Bot-Schutz statt der Profilseite."
+                    )
+
+                if not looks_like_html(body):
+                    raise RuntimeError("Dropdex hat keine HTML-Profilseite zurückgegeben.")
+                return body
+            except (requests.RequestException, RuntimeError) as exc:
+                last_error = exc
+                if attempt == 0:
+                    # Session bleibt erhalten; erneuter Abruf nutzt bereits erhaltene Cookies.
+                    continue
+
+    raise RuntimeError(
+        f"Dropdex-Profil konnte nicht zuverlässig abgerufen werden: {last_error}. "
+        "Bitte Profil-URL prüfen oder später erneut versuchen."
+    )
+
 
 
 def looks_like_html(s: str) -> bool:
@@ -3528,11 +3657,36 @@ def _trade_card_html(giver: str, receiver: str, give: Dict[str, Any], get: Dict[
 
 
 def load_profile_layers(url: str) -> Dict[str, List[Dict[str, Any]]]:
-    """Lädt EIN Profil und gibt je Auswerte-Schicht die gelesenen Karten zurück (leere Schichten entfallen)."""
-    raw = fetch_page(normalize_url(url))
-    if len(raw) < 500:
-        raise RuntimeError("Antwort fast leer – evtl. Bot-Schutz")
-    return {name: lay["cards"] for name, lay in build_layers(raw).items() if lay.get("cards")}
+    """Lädt EIN Profil und gibt die Karten je Parser-Schicht zurück.
+
+    Bei einer leeren Auswertung wird ein hilfreicher technischer Hinweis ausgegeben, statt
+    den Fehler später als scheinbar leere Sammlung zu behandeln.
+    """
+    normalized = normalize_url(url)
+    raw = fetch_page(normalized)
+    layers = build_layers(raw)
+    result = {name: lay["cards"] for name, lay in layers.items() if lay.get("cards")}
+    if result:
+        return result
+
+    title_match = re.search(r"<title[^>]*>(.*?)</title>", raw, flags=re.IGNORECASE | re.DOTALL)
+    page_title = html_lib.unescape(re.sub(r"\s+", " ", title_match.group(1))).strip() if title_match else "unbekannt"
+    page_nodes = html_to_nodes(raw)
+    progress_markers = sum(1 for i in range(len(page_nodes)) if _match_progress(page_nodes, i))
+    rsc_nodes = rsc_to_nodes(raw)
+    rsc_card_data = parse_nodes(rsc_nodes).get("cards", []) if rsc_nodes else []
+    if rsc_card_data:
+        return {"RSC": rsc_card_data}
+
+    preview = " | ".join(page_nodes[:12])[:500]
+    raise RuntimeError(
+        "Die Dropdex-Seite wurde erreicht, aber der Kartenparser hat keine Kartenslots gefunden. "
+        f"Seitentitel: {page_title}; HTML: {len(raw)} Zeichen; Textknoten: {len(page_nodes)}; "
+        f"erkannte Deck-Kopfzeilen: {progress_markers}. "
+        f"Anfang der Seite: {preview or '(kein sichtbarer Seitentext)'}. "
+        "Mögliche Ursache: Dropdex hat das Seitenlayout geändert oder der Hoster erhält eine "
+        "unvollständige Serverantwort."
+    )
 
 
 def load_search_pool(me_url: str, me_label: str, partners: Dict[str, str], progress=None) -> Dict[str, Any]:
@@ -3728,6 +3882,8 @@ def render_my_profile_page(user: Dict[str, Any]) -> None:
     # Nur beim allerersten Rendern dieser Sitzung bzw. per "🔄 Neu laden"-Button erneut.
     auto_load = bool(my_url.strip()) and "myprofile_inv" not in st.session_state
     if refresh_clicked or auto_load:
+        if refresh_clicked:
+            fetch_page.clear()
         with st.spinner("Lade dein Dropdex-Profil …"):
             try:
                 my_inv = load_my_full_profile(my_url)
@@ -3804,6 +3960,7 @@ def render_get_rid_tab(name_map: Dict[str, str], selected_rarities: List[str], u
     st.markdown('</div>', unsafe_allow_html=True)
 
     if load_clicked:
+        fetch_page.clear()
         bar = st.progress(0.0, text="Lade Profile …")
         try:
             pool = load_search_pool(my_url, my_name, partners, lambda f, t: bar.progress(min(f, 1.0), text=t))
@@ -3961,6 +4118,7 @@ def render_search_section(name_map: Dict[str, str], selected_rarities: List[str]
     st.markdown('</div>', unsafe_allow_html=True)
 
     if load_clicked:
+        fetch_page.clear()
         bar = st.progress(0.0, text="Lade Profile …")
         try:
             pool = load_search_pool(my_url, my_name, chosen_partners, lambda f, t: bar.progress(min(f, 1.0), text=t))
@@ -4708,6 +4866,7 @@ def render_trade_tab(name_map: Dict[str, str], selected_rarities: List[str], use
     btn = st.button("🔄 Profile abgleichen", type="primary", disabled=not url_p2.strip())
 
     if btn:
+        fetch_page.clear()
         with st.spinner("Lade und analysiere Dropdex-Profile..."):
             try:
                 result = analyze([
