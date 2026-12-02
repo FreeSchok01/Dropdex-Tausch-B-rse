@@ -28,10 +28,12 @@ import html as html_lib
 import json
 import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, parse_qs, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 import requests
@@ -696,22 +698,31 @@ def normalize_url(url_or_id: str) -> str:
     return f"https://dropdex.de/de/u/{url_or_id}"
 
 
-def collection_url(url_or_id: str) -> str:
-    """Erzwingt bei Dropdex-Profilen die Sammlungsansicht, in der die Kartenslots stehen.
+def collection_url(url_or_id: str, preserve_deck: bool = True) -> str:
+    """Erzwingt die Sammlungsansicht, behält aber auf Wunsch den Deck-Filter.
 
-    Gespeicherte Profil-Links zeigen häufig nur /de/u/<name>. Die sichtbaren Kartenbestände
-    liegen aber im Profil-Tab `collection`. Einen evtl. einzelnen `deck`-Filter entfernen wir,
-    damit der Matcher immer die komplette Sammlung vergleicht.
+    WICHTIG: Dropdex liefert die Kartendetails deckweise. `deck=<id>` darf beim Laden
+    eines einzelnen Decks NICHT entfernt werden.
     """
     url = normalize_url(url_or_id)
     parts = urlsplit(url)
     if parts.netloc.lower().endswith("dropdex.de") and re.search(r"/de/u/[^/]+/?$", parts.path):
-        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                 if k not in {"tab", "deck"}]
+        remove = {"tab"} if preserve_deck else {"tab", "deck"}
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in remove]
         query.append(("tab", "collection"))
         return urlunsplit((parts.scheme or "https", parts.netloc or "dropdex.de",
                            parts.path, urlencode(query), ""))
     return url
+
+
+def profile_deck_url(profile_url: str, deck_id: str) -> str:
+    """URL zur Sammlung eines Profils, gefiltert auf genau ein Dropdex-Deck."""
+    base = collection_url(profile_url, preserve_deck=False)
+    parts = urlsplit(base)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+             if k not in {"tab", "deck"}]
+    query.extend((("tab", "collection"), ("deck", str(deck_id))))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
 
 
 @st.cache_data(ttl=90, show_spinner=False)
@@ -794,6 +805,150 @@ def fetch_page(url: str) -> str:
         "Bitte Profil-URL prüfen oder später erneut versuchen."
     )
 
+
+# Dropdex rendert standardmäßig nur das aktuell ausgewählte Deck. Die globale
+# Deck-Übersicht enthält dagegen die IDs aller veröffentlichten Decks. Wir holen
+# diese IDs einmal und fragen anschließend das Profil gezielt je Deck ab.
+DECK_CATALOG_URLS = (
+    "https://dropdex.de/de/decks?tab=all",
+    "https://dropdex.de/de/decks",
+)
+DECK_ID_RE = re.compile(r"^[a-z0-9]{18,40}$", re.IGNORECASE)
+_DROPDEX_LOCAL = threading.local()
+
+
+def extract_deck_ids(raw_html: str) -> List[str]:
+    """Extrahiert Deck-IDs aus normalen Links und aus serialisierten Next.js-Links."""
+    source = (html_lib.unescape(raw_html or "").replace("\\u0026", "&")
+              .replace("\\u003d", "=").replace("\\/", "/"))
+    found = set()
+    for match in re.finditer(r"[?&]deck=([a-z0-9]{18,40})", source, flags=re.IGNORECASE):
+        deck_id = match.group(1)
+        if DECK_ID_RE.fullmatch(deck_id):
+            found.add(deck_id)
+    for match in re.finditer(r"/de/decks/([a-z0-9]{18,40})(?:[/?#\"']|$)", source, flags=re.IGNORECASE):
+        deck_id = match.group(1)
+        if DECK_ID_RE.fullmatch(deck_id):
+            found.add(deck_id)
+    return sorted(found)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_deck_catalog() -> List[str]:
+    """Lädt den globalen Dropdex-Deckkatalog und gibt alle gefundenen Deck-IDs zurück."""
+    deck_ids = set()
+    errors = []
+    for catalog_url in DECK_CATALOG_URLS:
+        try:
+            raw = fetch_page(catalog_url)
+            deck_ids.update(extract_deck_ids(raw))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(str(exc))
+    if not deck_ids:
+        detail = f" Details: {'; '.join(errors[:2])}" if errors else ""
+        raise RuntimeError(
+            "Die globale Dropdex-Deckliste konnte nicht gelesen werden; es wurden keine Deck-IDs gefunden."
+            + detail
+        )
+    return sorted(deck_ids)
+
+
+def _get_thread_dropdex_session() -> requests.Session:
+    """Eine HTTP-Session je Worker, damit Cookies nicht pro Deck neu geholt werden müssen."""
+    session = getattr(_DROPDEX_LOCAL, "session", None)
+    if session is not None:
+        return session
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    })
+    try:
+        session.get("https://dropdex.de/de", timeout=(8, 15), allow_redirects=True)
+    except requests.RequestException:
+        pass
+    _DROPDEX_LOCAL.session = session
+    return session
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_profile_deck(profile_url: str, deck_id: str) -> str:
+    """Ruft genau ein Deck im Sammlungsprofil ab; die Session wird je Worker wiederverwendet."""
+    url = profile_deck_url(profile_url, deck_id)
+    session = _get_thread_dropdex_session()
+    last_error = None
+    for attempt in range(2):
+        try:
+            response = session.get(
+                url,
+                headers={"Referer": "https://dropdex.de/de/"},
+                timeout=(8, 25),
+                allow_redirects=True,
+            )
+            response.raise_for_status()
+            response.encoding = "utf-8"
+            body = response.text or ""
+            if len(body) < 500 or not looks_like_html(body):
+                raise RuntimeError(f"Deck {deck_id}: keine gültige HTML-Seite erhalten.")
+            low = body[:50000].lower()
+            if any(x in low for x in ("cf-chl-", "just a moment...", "checking your browser", "verify you are human")):
+                raise RuntimeError("Dropdex hat beim Deck-Abruf einen Bot-Schutz angezeigt.")
+            return body
+        except (requests.RequestException, RuntimeError) as exc:
+            last_error = exc
+            if attempt == 0:
+                try:
+                    session.close()
+                except Exception:
+                    pass
+                _DROPDEX_LOCAL.session = None
+                session = _get_thread_dropdex_session()
+    raise RuntimeError(str(last_error or f"Deck {deck_id} konnte nicht geladen werden."))
+
+
+def parse_profile_deck(raw_html: str, deck_id: str) -> Tuple[List[Dict[str, Any]], int]:
+    """Liest Slots eines einzelnen Decks und vergibt stabile IDs über Dropdex-Deck-ID + Slot."""
+    layers = build_layers(raw_html)
+    candidates = []
+    for name in ("PAGE", "RSC", "NEXT_DATA"):
+        layer = layers.get(name, {})
+        cards = layer.get("cards", [])
+        if cards:
+            slots = len({int(c.get("slot", 0) or 0) for c in cards})
+            candidates.append(((slots, len(cards)), name, layer))
+    if not candidates:
+        raise RuntimeError("keine Karten-Slots im Deck gefunden")
+    _, _name, best = max(candidates, key=lambda item: item[0])
+    cards = best.get("cards", [])
+    deck_rows = best.get("decks", [])
+    expected_slots = sum(int(row.get("Deckgröße", 0) or 0) for row in deck_rows)
+    parsed_slots = len({int(c.get("slot", 0) or 0) for c in cards})
+    if expected_slots and parsed_slots < expected_slots:
+        raise RuntimeError(f"nur {parsed_slots} von {expected_slots} Karten-Slots erkannt")
+    deck_name = next((str(c.get("deck")) for c in cards if c.get("deck")), deck_id)
+    streamer = next((str(c.get("streamer")) for c in cards if c.get("streamer")), "")
+    normalized = []
+    seen = set()
+    for card in cards:
+        slot = int(card.get("slot", 0) or 0)
+        if slot <= 0 or slot in seen:
+            continue
+        seen.add(slot)
+        item = dict(card)
+        item["id"] = f"{deck_id}#{slot}"
+        item["deck_id"] = deck_id
+        item["deck"] = deck_name
+        item["streamer"] = streamer
+        normalized.append(item)
+    if expected_slots and len(normalized) != expected_slots:
+        raise RuntimeError(f"{len(normalized)} eindeutige Slots statt {expected_slots}")
+    return normalized, expected_slots or len(normalized)
 
 
 def looks_like_html(s: str) -> bool:
@@ -3725,66 +3880,113 @@ def _trade_card_html(giver: str, receiver: str, give: Dict[str, Any], get: Dict[
     )
 
 
-def load_profile_layers(url: str) -> Dict[str, List[Dict[str, Any]]]:
-    """Lädt EIN Profil und gibt die Karten je Parser-Schicht zurück.
+def load_profile_layers(
+    url: str, progress=None, progress_label: str = "Profil"
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Lädt ein vollständiges Profil deckweise statt nur das momentan geöffnete Deck.
 
-    Bei einer leeren Auswertung wird ein hilfreicher technischer Hinweis ausgegeben, statt
-    den Fehler später als scheinbar leere Sammlung zu behandeln.
+    Dropdex zeigt beim normalen Profilaufruf nur ein ausgewähltes Deck im Detail. Darum:
+    1. Profilkopf für die erwartete Gesamtzahl laden.
+    2. Alle veröffentlichten Deck-IDs aus der globalen Deckübersicht ermitteln.
+    3. Das Profil mit `?tab=collection&deck=<id>` für jedes Deck abrufen.
+    4. Nur dann freigeben, wenn Slots vollständig sind und die Summe der Kopien zum Profilzähler passt.
     """
-    normalized = normalize_url(url)
-    raw = fetch_page(normalized)
-    layers = build_layers(raw)
-    result = {name: lay["cards"] for name, lay in layers.items() if lay.get("cards")}
-    if result:
-        complete = {
-            name: cards for name, cards in result.items()
-            if _layer_completeness(layers[name]) is not False
+    normalized = collection_url(url, preserve_deck=False)
+    root_raw = fetch_page(normalized)
+    root_nodes = html_to_nodes(root_raw)
+    profile_total = _find_profile_total(root_nodes)
+    if profile_total is None:
+        profile_total = _find_profile_total(rsc_to_nodes(root_raw))
+    if progress:
+        progress(0.03, f"{progress_label}: Profil erkannt – suche alle Decks …")
+
+    deck_ids = set(extract_deck_ids(root_raw))
+    catalog_ids = fetch_deck_catalog()
+    deck_ids.update(catalog_ids)
+    ordered_ids = sorted(deck_ids)
+    if not ordered_ids:
+        raise RuntimeError("In der Dropdex-Deckübersicht wurden keine Decks gefunden.")
+
+    results: Dict[str, Tuple[List[Dict[str, Any]], int]] = {}
+    failures: List[Tuple[str, str]] = []
+    completed = 0
+    max_workers = min(6, max(2, len(ordered_ids)))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        future_map = {
+            executor.submit(fetch_profile_deck, normalized, deck_id): deck_id
+            for deck_id in ordered_ids
         }
-        if complete:
-            return complete
-        best_name = max(result, key=lambda name: len(result[name]))
-        best_layer = layers[best_name]
-        expected = best_layer.get("profile_total")
-        actual = sum(int(c.get("count", 0) or 0) for c in result[best_name])
+        for future in as_completed(future_map):
+            deck_id = future_map[future]
+            completed += 1
+            try:
+                deck_html = future.result()
+                deck_cards, _slot_total = parse_profile_deck(deck_html, deck_id)
+                results[deck_id] = (deck_cards, _slot_total)
+            except Exception as exc:  # noqa: BLE001
+                failures.append((deck_id, str(exc)))
+            if progress:
+                progress(
+                    0.05 + 0.90 * completed / len(ordered_ids),
+                    f"{progress_label}: Decks werden geladen ({completed}/{len(ordered_ids)}) …",
+                )
+
+    all_cards: List[Dict[str, Any]] = []
+    for deck_id in ordered_ids:
+        entry = results.get(deck_id)
+        if entry:
+            all_cards.extend(entry[0])
+
+    total_copies = sum(int(card.get("count", 0) or 0) for card in all_cards)
+    distinct_owned = sum(1 for card in all_cards if int(card.get("count", 0) or 0) > 0)
+    if failures:
+        examples = "; ".join(f"{deck_id}: {reason}" for deck_id, reason in failures[:4])
         raise RuntimeError(
-            f"Die Sammlung ist nur teilweise geladen: {actual:,} von {int(expected):,} Karten. "
-            "Dropdex zeigt offenbar zunächst nur geöffnete Streamer-/Deck-Gruppen. "
-            "Ein Tauschvergleich wurde deshalb aus Sicherheitsgründen nicht gestartet."
+            f"Der vollständige Deck-Import ist noch nicht möglich: {len(results)} von {len(ordered_ids)} "
+            f"Decks geladen, {len(failures)} fehlen. {examples}"
         )
-
-    title_match = re.search(r"<title[^>]*>(.*?)</title>", raw, flags=re.IGNORECASE | re.DOTALL)
-    page_title = html_lib.unescape(re.sub(r"\s+", " ", title_match.group(1))).strip() if title_match else "unbekannt"
-    page_nodes = html_to_nodes(raw)
-    progress_markers = sum(1 for i in range(len(page_nodes)) if _match_progress(page_nodes, i))
-    rsc_nodes = rsc_to_nodes(raw)
-    rsc_card_data = parse_nodes(rsc_nodes).get("cards", []) if rsc_nodes else []
-    if rsc_card_data:
-        return {"RSC": rsc_card_data}
-
-    preview = " | ".join(page_nodes[:12])[:500]
-    raise RuntimeError(
-        "Die Dropdex-Seite wurde erreicht, aber der Kartenparser hat keine Kartenslots gefunden. "
-        f"Seitentitel: {page_title}; HTML: {len(raw)} Zeichen; Textknoten: {len(page_nodes)}; "
-        f"erkannte Deck-Kopfzeilen: {progress_markers}. "
-        f"Anfang der Seite: {preview or '(kein sichtbarer Seitentext)'}. "
-        "Mögliche Ursache: Dropdex hat das Seitenlayout geändert oder der Hoster erhält eine "
-        "unvollständige Serverantwort."
-    )
+    # Je nach Dropdex-Profilansicht zählt der Kopfwert entweder gesammelte Motive
+    # oder sämtliche Kopien. Akzeptiert wird ausschließlich eine exakte Übereinstimmung
+    # mit einem der beiden sauber berechneten Werte.
+    if profile_total is not None and int(profile_total) not in {distinct_owned, total_copies}:
+        raise RuntimeError(
+            f"Dropdex meldet {int(profile_total):,} Karten. Der vollständige Deck-Import findet "
+            f"{distinct_owned:,} besessene Karten-Slots und {total_copies:,} Kopien "
+            f"in {len(results)} Decks. Der Wert stimmt mit keiner Zählweise exakt überein; "
+            "der Vergleich wurde gestoppt, damit keine falschen Tauschangebote entstehen."
+        )
+    if not all_cards:
+        raise RuntimeError("In den Decks wurden keine Karten-Slots gefunden.")
+    if progress:
+        progress(1.0, f"{progress_label}: vollständig – {distinct_owned:,} Karten-Slots aus {len(results)} Decks")
+    return {"PAGE": all_cards}
 
 
 def load_search_pool(me_url: str, me_label: str, partners: Dict[str, str], progress=None) -> Dict[str, Any]:
     """Lädt das eigene Profil und alle gespeicherten Partner-Profile. Fehler bei einem Partner
     brechen nichts ab (wird vermerkt); Fehler beim eigenen Profil wird weitergereicht."""
     pool: Dict[str, Any] = {"me_label": me_label.strip() or "Ich", "me": {}, "partners": {}}
-    if progress:
-        progress(0.0, "Lade dein Profil …")
-    pool["me"] = load_profile_layers(me_url)
     items = list(partners.items())
+    total_profiles = len(items) + 1
+    if progress:
+        progress(0.0, "Lade dein Profil und die vollständige Deckliste …")
+    pool["me"] = load_profile_layers(
+        me_url,
+        progress=(lambda f, t: progress(0.90 * f / total_profiles, t)) if progress else None,
+        progress_label=me_label.strip() or "Dein Profil",
+    )
     for i, (url, name) in enumerate(items):
         if progress:
-            progress(i / max(len(items), 1), f"Lade Partner: {name} …")
+            progress(0.90 * (i + 1) / total_profiles, f"Lade Partner: {name} …")
         try:
-            layers, err = load_profile_layers(url), ""
+            layers = load_profile_layers(
+                url,
+                progress=(lambda f, t, i=i, name=name: progress(
+                    0.90 * (i + 1 + f) / total_profiles, t
+                )) if progress else None,
+                progress_label=name,
+            )
+            err = ""
         except Exception as e:  # noqa: BLE001
             layers, err = {}, str(e)
         pool["partners"][url] = {"label": name, "layers": layers, "error": err}
@@ -3901,10 +4103,9 @@ def render_my_full_inventory(my_inv: List[Dict[str, Any]]) -> None:
         } for c in rows]), hide_index=True, use_container_width=True)
 
 
-def load_my_full_profile(my_url: str) -> Optional[List[Dict[str, Any]]]:
-    """Lädt NUR das eigene Profil (keine Partner) und wählt die ergiebigste Auswerte-Schicht –
-    für die vollständige Profilansicht in „👤 Mein Profil“."""
-    layers = load_profile_layers(my_url)
+def load_my_full_profile(my_url: str, progress=None) -> Optional[List[Dict[str, Any]]]:
+    """Lädt NUR das eigene Profil (keine Partner) für die vollständige Profilansicht."""
+    layers = load_profile_layers(my_url, progress=progress, progress_label="Dein Profil")
     for name in SEARCH_LAYERS:
         if name in layers and layers[name]:
             return layers[name]
@@ -3967,13 +4168,20 @@ def render_my_profile_page(user: Dict[str, Any]) -> None:
     if refresh_clicked or auto_load:
         if refresh_clicked:
             fetch_page.clear()
-        with st.spinner("Lade dein Dropdex-Profil …"):
-            try:
-                my_inv = load_my_full_profile(my_url)
-            except Exception as e:  # noqa: BLE001
-                st.session_state.pop("myprofile_inv", None)
-                st.error(f"Dein Profil konnte nicht geladen werden: {e}")
-                return
+            fetch_deck_catalog.clear()
+            fetch_profile_deck.clear()
+        profile_bar = st.progress(0.0, text="Lade deine vollständige Dropdex-Sammlung …")
+        try:
+            my_inv = load_my_full_profile(
+                my_url,
+                progress=lambda f, t: profile_bar.progress(min(f, 1.0), text=t),
+            )
+        except Exception as e:  # noqa: BLE001
+            profile_bar.empty()
+            st.session_state.pop("myprofile_inv", None)
+            st.error(f"Dein Profil konnte nicht geladen werden: {e}")
+            return
+        profile_bar.empty()
         if not my_inv:
             st.session_state.pop("myprofile_inv", None)
             st.error("In deinem Profil wurden keine Kartendaten gefunden.")
@@ -4044,6 +4252,8 @@ def render_get_rid_tab(name_map: Dict[str, str], selected_rarities: List[str], u
 
     if load_clicked:
         fetch_page.clear()
+        fetch_deck_catalog.clear()
+        fetch_profile_deck.clear()
         bar = st.progress(0.0, text="Lade Profile …")
         try:
             pool = load_search_pool(my_url, my_name, partners, lambda f, t: bar.progress(min(f, 1.0), text=t))
@@ -4202,6 +4412,8 @@ def render_search_section(name_map: Dict[str, str], selected_rarities: List[str]
 
     if load_clicked:
         fetch_page.clear()
+        fetch_deck_catalog.clear()
+        fetch_profile_deck.clear()
         bar = st.progress(0.0, text="Lade Profile …")
         try:
             pool = load_search_pool(my_url, my_name, chosen_partners, lambda f, t: bar.progress(min(f, 1.0), text=t))
@@ -4359,21 +4571,48 @@ def get_raw_input(label: str, url: str, pasted: str, uploaded) -> Tuple[str, boo
     return fetch_page(norm), False, norm
 
 
-def analyze(inputs: List[Tuple[str, str, str, Any]]) -> Dict[str, Any]:
+def analyze(inputs: List[Tuple[str, str, str, Any]], progress=None) -> Dict[str, Any]:
+    """Analysiert zwei Profile vollständig; Text-/Datei-Fallbacks bleiben weiter nutzbar."""
     layers_all = []
     sources = []
-    for label, url, pasted, uploaded in inputs:
+    url_inputs = [i for i, (_label, _url, pasted, uploaded) in enumerate(inputs)
+                  if uploaded is None and not (pasted and pasted.strip())]
+    url_positions = {idx: pos for pos, idx in enumerate(url_inputs)}
+    for idx, (label, url, pasted, uploaded) in enumerate(inputs):
         try:
-            raw, force_text, src = get_raw_input(label, url, pasted, uploaded)
+            if uploaded is None and not (pasted and pasted.strip()):
+                pos = url_positions[idx]
+                total = max(len(url_inputs), 1)
+                base = pos / total
+                loaded = load_profile_layers(
+                    url,
+                    progress=(lambda f, t, base=base, total=total: progress(
+                        base + f / total, t
+                    )) if progress else None,
+                    progress_label=label,
+                )
+                layers = {
+                    name: {"cards": cards, "decks": [], "profile_total": None,
+                           "node_count": len(cards), "preview": []}
+                    for name, cards in loaded.items()
+                }
+                layers_all.append(layers)
+                sources.append(collection_url(url, preserve_deck=False))
+            else:
+                raw, force_text, src = get_raw_input(label, url, pasted, uploaded)
+                if len(raw) < 500:
+                    raise RuntimeError(
+                        f"Die Antwort ist fast leer ({len(raw)} Zeichen) – evtl. Bot-Schutz. "
+                        "Nutze unten den Fallback (Text einfügen oder HTML-Datei hochladen)."
+                    )
+                layers_all.append(build_layers(raw, force_text))
+                sources.append(src)
         except Exception as e:
             raise RuntimeError(f"{label}: {e}")
-        if len(raw) < 500:
-            raise RuntimeError(f"{label}: Die Antwort ist fast leer ({len(raw)} Zeichen) – evtl. Bot-Schutz. "
-                               "Nutze unten den Fallback (Text einfügen oder HTML-Datei hochladen).")
-        layers_all.append(build_layers(raw, force_text))
-        sources.append(src)
 
     chosen = pick_layer(layers_all[0], layers_all[1])
+    if progress:
+        progress(1.0, "Profile vollständig geladen")
     return {"layers": layers_all, "chosen": chosen, "sources": sources}
 
 
@@ -4950,16 +5189,23 @@ def render_trade_tab(name_map: Dict[str, str], selected_rarities: List[str], use
 
     if btn:
         fetch_page.clear()
-        with st.spinner("Lade und analysiere Dropdex-Profile..."):
-            try:
-                result = analyze([
+        fetch_deck_catalog.clear()
+        fetch_profile_deck.clear()
+        match_bar = st.progress(0.0, text="Lade beide Sammlungen vollständig …")
+        try:
+            result = analyze(
+                [
                     ("Spieler 1", url_p1, "", None),
                     ("Spieler 2", url_p2, "", None),
-                ])
-            except Exception as e:
-                st.session_state.pop("data", None)
-                st.error(f"Fehler bei der Analyse: {e}")
-                st.stop()
+                ],
+                progress=lambda f, t: match_bar.progress(min(f, 1.0), text=t),
+            )
+        except Exception as e:
+            match_bar.empty()
+            st.session_state.pop("data", None)
+            st.error(f"Fehler bei der Analyse: {e}")
+            st.stop()
+        match_bar.empty()
         if not result["chosen"]:
             st.session_state.pop("data", None)
             st.error("Es konnten keine Kartendaten gelesen werden (weder aus HTML noch aus dem Datenstrom).")
@@ -5796,6 +6042,10 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="expanded",
     )
+    if st.session_state.get("_profile_loader_version") != 2:
+        for cache_key in ("myprofile_inv", "search_pool", "data"):
+            st.session_state.pop(cache_key, None)
+        st.session_state["_profile_loader_version"] = 2
     st.markdown(CSS.replace("%%BG_IMAGE_DATA_URI%%", f"data:image/jpeg;base64,{BG_IMAGE_B64}"), unsafe_allow_html=True)
 
     st.markdown(
