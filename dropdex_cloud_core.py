@@ -8733,6 +8733,17 @@ def build_html() -> str:
         html = html[:control_start] + html[control_end:]
 
     scraper_controls = r'''
+<div class="panel" id="maintenanceControl" style="border-color:#9c794b;background:linear-gradient(145deg,#282219,#141a2a)">
+ <div class="user-state-line">
+  <div><h2 style="margin:0 0 5px">🚧 Wartungsmodus</h2><p class="section-help" style="margin:0">Aktiviert eine öffentliche Vollbild-Wartungsseite. Besucher sehen dauerhaft die animierte Meldung „Sorry, wir warten gerade die Seite“. Admins können sich weiterhin über Twitch anmelden und die TauschBörse öffnen.</p></div>
+  <label style="display:flex;align-items:center;gap:10px;padding:10px 13px;border:1px solid #8a7047;border-radius:12px;background:#30291f;cursor:pointer;white-space:nowrap">
+   <input type="checkbox" id="maintenanceToggle" onchange="toggleMaintenanceMode()" style="width:22px;height:22px;accent-color:#e4b76b">
+   <b>Wartung einschalten</b>
+  </label>
+ </div>
+ <div id="maintenanceStatus" class="info" style="margin-top:12px">Wartungsstatus wird geladen …</div>
+ <div class="sub" style="margin-top:7px">Der Schalter speichert den Zustand zentral in Firestore. Nicht-Admins erhalten keinen Zugriff auf die eigentliche App.</div>
+</div>
 <div class="panel" id="autoSearchControl" style="border-color:#5b63a0;background:linear-gradient(145deg,#18213b,#111a2a)">
  <div class="user-state-line">
   <div><h2 style="margin:0 0 5px">⚡ Automatische Gesamtsuche</h2><p class="section-help" style="margin:0">Ein Schalter aktiviert alle Suchbereiche. Der Katalog wird regelmäßig erneuert; neue User und fällige öffentliche Sammlungen werden fortlaufend geprüft.</p></div>
@@ -8921,9 +8932,45 @@ function readSearchSelection(){const out={};for(const [key,id] of Object.entries
 function updateSearchSelectionSummary(changedKey){const s=readSearchSelection();if((changedKey&&changedKey.startsWith('user_source_'))||changedKey==='user_profile_crawl'){const p=$('searchUserFinder');if(p)p.checked=true;}const userEnabled=!!$('searchUserFinder')?.checked;const autoLocked=!!$('autoSearchToggle')?.checked;for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.disabled=autoLocked||((key.startsWith('user_source_')||key==='user_profile_crawl')&&!userEnabled);}const groups=[!!(s.regular_decks||s.event_decks||s.streamer_profiles),userEnabled&&!!(s.user_source_stats||s.user_source_leaderboard||s.user_source_home||s.user_profile_crawl),!!s.user_collections];const count=groups.filter(Boolean).length;const names=[];if(groups[0])names.push('Decks & Karten');if(groups[1])names.push('neue User');if(groups[2])names.push('Sammlungen');const el=$('searchSelectionCount');if(el)el.textContent=count+' von 3 Bereichen ausgewählt'+(names.length?' · '+names.join(', '):'');const preview=$('searchSelectionPreview');if(preview){if(!count)preview.textContent='Noch nichts ausgewählt. Es wird nichts gestartet, bis du eine Aufgabe auswählst und auf „Ausgewählte Suche starten“ klickst.';else{const parts=[];if(groups[0])parts.push('Der öffentliche Deck- und Eventkatalog wird aktualisiert.');if(groups[1])parts.push('Neue Profile werden aus den aktivierten User-Quellen gesucht.');if(groups[2])parts.push('Die gespeicherten Profile werden auf ihre öffentlichen Sammlungen geprüft.');preview.textContent=parts.join(' ')+' Nicht ausgewählte Bereiche bleiben aus.';}}const startButton=document.querySelector('button[onclick="startSelectedSearches()"]');if(startButton){startButton.disabled=autoLocked;startButton.textContent=autoLocked?'⚡ Automatik aktiv':'▶ Ausgewählte Suche starten';}}
 function selectSearchPreset(mode){if($('autoSearchToggle')?.checked){showSearchSelectionStatus('Die Automatik ist aktiv. Alle Suchbereiche bleiben eingeschaltet.');return;}const presets={catalog:['regular_decks','event_decks','streamer_profiles'],users:['user_finder','user_source_stats','user_source_leaderboard','user_source_home','user_profile_crawl'],collections:['user_collections'],all:['regular_decks','event_decks','streamer_profiles','user_finder','user_source_stats','user_source_leaderboard','user_source_home','user_profile_crawl','user_collections'],none:[]};const keys=new Set(presets[mode]||[]);for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=keys.has(key);}updateSearchSelectionSummary();showSearchSelectionStatus(mode==='none'?'Alle Suchbereiche ausgeschaltet. Es wird nichts gestartet.':(mode==='all'?'Kompletter Community-Abgleich vorbereitet. Starte ihn erst mit dem Startknopf.':'Auswahl vorbereitet. Du kannst sie unten bei Bedarf genauer anpassen.'));}
 function showSearchSelectionStatus(text,ok=true){const el=$('searchSelectionStatus');if(el){el.textContent=text;el.style.color=ok?'var(--muted)':'#f4c578';}}
-async function loadSearchSelection(){try{const d=await api('/api/search/settings');const settings=d.settings||{};for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=!!settings[key];}const auto=$('autoSearchToggle');if(auto)auto.checked=!!settings.auto_search_enabled;updateSearchSelectionSummary();showSearchSelectionStatus(auto&&auto.checked?'Automatische Gesamtsuche ist eingeschaltet.':'Gespeicherte Auswahl geladen. Es startet keine automatische Suche.');await refreshAutoSearchStatus();}catch(e){showSearchSelectionStatus('Suchauswahl konnte nicht geladen werden: '+e.message,false);}}
+async function loadSearchSelection(){try{const d=await api('/api/search/settings');const settings=d.settings||{};for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=!!settings[key];}const auto=$('autoSearchToggle');if(auto)auto.checked=!!settings.auto_search_enabled;updateSearchSelectionSummary();showSearchSelectionStatus(auto&&auto.checked?'Automatische Gesamtsuche ist eingeschaltet.':'Gespeicherte Auswahl geladen. Es startet keine automatische Suche.');await refreshAutoSearchStatus();await refreshMaintenanceStatus();}catch(e){showSearchSelectionStatus('Suchauswahl konnte nicht geladen werden: '+e.message,false);}}
 async function saveSearchSelection(){try{const settings=readSearchSelection();const d=await postJson('/api/search/settings',{settings});showSearchSelectionStatus(d.message||'Suchauswahl gespeichert.');return settings;}catch(e){showSearchSelectionStatus('Speichern fehlgeschlagen: '+e.message,false);throw e;}}
 
+async function refreshMaintenanceStatus(){
+ const toggle=$('maintenanceToggle'),status=$('maintenanceStatus');
+ try{
+  const d=await api('/api/admin/maintenance');
+  const enabled=!!d.enabled;
+  if(toggle&&document.activeElement!==toggle)toggle.checked=enabled;
+  if(status){
+   status.textContent=enabled
+    ? '🔴 Wartungsmodus AKTIV – Besucher sehen die Wartungsseite. Admins können sich weiterhin anmelden.'
+    : '🟢 Wartungsmodus AUS – die öffentliche TauschBörse ist normal erreichbar.';
+   status.style.color=enabled?'#f2c37c':'#8ce8ce';
+  }
+  return enabled;
+ }catch(e){
+  if(status)status.textContent='Wartungsstatus konnte nicht geladen werden: '+e.message;
+  throw e;
+ }
+}
+async function toggleMaintenanceMode(){
+ const toggle=$('maintenanceToggle');if(!toggle||toggle.disabled)return;
+ const enabled=!!toggle.checked;toggle.disabled=true;
+ try{
+  const d=await api('/api/admin/maintenance',{method:'POST',body:JSON.stringify({enabled})});
+  toggle.checked=!!d.enabled;
+  if($('maintenanceStatus')){
+   $('maintenanceStatus').textContent=d.message||(enabled
+    ? 'Wartungsmodus ist aktiv. Besucher sehen jetzt die Wartungsseite; Admins können sich weiter anmelden.'
+    : 'Wartungsmodus ist ausgeschaltet. Die TauschBörse ist wieder öffentlich erreichbar.');
+   $('maintenanceStatus').style.color=enabled?'#f2c37c':'#8ce8ce';
+  }
+ }catch(e){
+  toggle.checked=!enabled;
+  if($('maintenanceStatus'))$('maintenanceStatus').textContent='Wartungsmodus konnte nicht geändert werden: '+e.message;
+  refreshMaintenanceStatus().catch(()=>{});
+ }finally{toggle.disabled=false;}
+}
 async function refreshAutoSearchStatus(){
  const status=$('autoSearchStatus'),details=$('autoSearchDetails'),toggle=$('autoSearchToggle');
  try{
@@ -8974,7 +9021,7 @@ async function toggleAutoSearch(){
 }
 window.setInterval(function(){
  const view=$('adminMonitorView');
- if(view&&!view.classList.contains('hidden'))refreshAutoSearchStatus().catch(()=>{});
+ if(view&&!view.classList.contains('hidden')){refreshAutoSearchStatus().catch(()=>{});refreshMaintenanceStatus().catch(()=>{});}
 },30000);
 
 let searchStartInFlight=false;
