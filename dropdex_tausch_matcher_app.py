@@ -849,6 +849,12 @@ def fetch_deck_catalog() -> List[str]:
             deck_ids.update(extract_deck_ids(raw))
         except Exception as exc:  # noqa: BLE001
             errors.append(str(exc))
+    # Der persistente Kartenarchiv-Katalog enthält zusätzliche Deck-IDs aus den
+    # paginierten öffentlichen Katalogseiten. Diese werden ebenfalls geprüft.
+    try:
+        deck_ids.update(dropdex_archive.load_deck_ids())
+    except Exception as exc:  # noqa: BLE001
+        errors.append("Firestore-Archiv: " + str(exc))
     if not deck_ids:
         detail = f" Details: {'; '.join(errors[:2])}" if errors else ""
         raise RuntimeError(
@@ -5949,6 +5955,7 @@ def render_card_search_page(user: Dict[str, Any]) -> None:
                     )
                     st.session_state.pop("archive_catalog_records", None)
                     st.session_state.pop("archive_catalog_meta", None)
+                    fetch_deck_catalog.clear()
                     if result.get("status") == "partial":
                         st.warning(
                             f"Teilweiser Import: {result.get('decks', 0):,} Decks und "
