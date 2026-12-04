@@ -8982,18 +8982,27 @@ async function loadAccessUsers(){
    const role=u.is_admin?'🛡️ Admin':(u.is_supporter?'🧡 Supporter':'Zuschauer');
    const state=u.is_banned?'🚫 Gesperrt':(u.is_approved?'✅ Freigegeben':'⏳ Wartet auf Freigabe');
    const id=Number(u.id), actions=[];
-   if(!u.is_approved&&!u.is_banned)actions.push('<button class="primary" onclick="updateAccessUser('+id+',\\'approve\\')">✅ Freigeben</button>');
-   if(u.is_banned&&u.can_moderate)actions.push('<button onclick="updateAccessUser('+id+',\\'unban\\')">🔓 Entsperren</button>');
-   if(u.is_approved&&u.can_revoke)actions.push('<button onclick="updateAccessUser('+id+',\\'revoke\\')">↩ Freigabe entziehen</button>');
-   if(!u.is_banned&&u.can_moderate)actions.push('<button class="danger" onclick="updateAccessUser('+id+',\\'ban\\')">🚫 Sperren</button>');
+   const addButton=function(action,label,klass){
+    const cl=klass?' class="'+klass+'"':'';
+    actions.push('<button'+cl+' data-access-action="'+action+'" data-access-user="'+id+'">'+label+'</button>');
+   };
+   if(!u.is_approved&&!u.is_banned)addButton('approve','✅ Freigeben','primary');
+   if(u.is_banned&&u.can_moderate)addButton('unban','🔓 Entsperren','');
+   if(u.is_approved&&u.can_revoke)addButton('revoke','↩ Freigabe entziehen','');
+   if(!u.is_banned&&u.can_moderate)addButton('ban','🚫 Sperren','danger');
    if(window.__dropdexIsAdmin&&String(u.id)!==String(window.__dropdexCurrentUser.id)){
-    actions.push('<button onclick="updateAccessUser('+id+',\\''+(u.is_admin?'remove_admin':'make_admin')+'\\')">'+(u.is_admin?'Admin entziehen':'Zum Admin machen')+'</button>');
-    actions.push('<button onclick="updateAccessUser('+id+',\\''+(u.is_supporter?'remove_supporter':'make_supporter')+'\\')">'+(u.is_supporter?'Support entziehen':'Zum Support machen')+'</button>');
+    addButton(u.is_admin?'remove_admin':'make_admin',u.is_admin?'Admin entziehen':'Zum Admin machen','');
+    addButton(u.is_supporter?'remove_supporter':'make_supporter',u.is_supporter?'Support entziehen':'Zum Support machen','');
    }
    const avatar=u.profile_image_url?'<img src="'+esc(u.profile_image_url)+'" style="width:36px;height:36px;border-radius:50%;object-fit:cover">':'👤';
    const last=u.last_seen||u.last_login||'–';
    return '<tr><td><div style="display:flex;align-items:center;gap:9px">'+avatar+'<div><b>'+esc(u.twitch_username||'Unbekannt')+'</b><br><small>'+esc(u.twitch_id||'')+'</small></div></div></td><td>'+role+'</td><td>'+state+'</td><td>'+esc(last)+'</td><td><div class="community-actions">'+(actions.join('')||'<span class="sub">Keine Aktion verfügbar</span>')+'</div></td></tr>';
   }).join(''):'<tr><td colspan="5">Keine Konten gefunden.</td></tr>';
+  rows.querySelectorAll('button[data-access-action]').forEach(function(button){
+   button.addEventListener('click',function(){
+    updateAccessUser(Number(button.dataset.accessUser),button.dataset.accessAction);
+   });
+  });
   $('accountAccessStatus').textContent=items.length+' Konten geladen. Änderungen werden sofort für den nächsten Zugriff wirksam.';
  }catch(e){rows.innerHTML='<tr><td colspan="5">'+esc(e.message)+'</td></tr>';$('accountAccessStatus').textContent='Konten konnten nicht geladen werden.';}
 }
