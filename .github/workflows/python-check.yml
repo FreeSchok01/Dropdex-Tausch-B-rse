@@ -38,10 +38,13 @@ jobs:
           rendered = _build_html(test_user)
           assert "async function api(url, opts={})" in rendered, "Original API was not bridged"
           assert "dropdex-api-responses" in rendered, "Streamlit API response bridge missing"
+          assert "const __ddxQueue = []" in rendered, "Cloud API requests are not queued"
+          assert "let __ddxInFlight = false" in rendered, "Cloud API single-flight guard missing"
           assert "const d=await api('/api/auth/status')" in rendered, "Embedded auth gate bypasses the Cloud API bridge"
           assert "fetch('/api/auth/status'" not in rendered, "Unbridged auth status fetch remains"
           assert 'id="cardsView"' in rendered, "Original Kartenarchiv view missing"
           assert 'id="usersView"' in rendered, "Original User-Scraper view missing"
+          assert 'data-tab="admin-monitor"' in rendered, "Admin scraper navigation missing"
 
           auth = _dispatch_api({"url": "/api/auth/status", "method": "GET"}, test_user)
           assert auth["ok"], "Embedded auth status API failed"
@@ -49,5 +52,28 @@ jobs:
           assert auth["data"]["oauth_configured"] is True, "Embedded auth OAuth status missing"
           assert auth["data"]["authenticated"] is True, "Embedded auth user is not authenticated"
           assert auth["data"]["user"]["twitch_username"] == "CI", "Embedded auth user details missing"
-          print("Dropdex Cloud UI, API bridge and embedded auth gate OK")
+
+          admin_tasks = _dispatch_api({"url": "/api/admin/tasks", "method": "GET"}, test_user)
+          assert admin_tasks["ok"], "Admin cannot access the scraper task endpoint"
+          blocked_tasks = _dispatch_api(
+              {"url": "/api/admin/tasks", "method": "GET"},
+              {**test_user, "is_admin": False},
+          )
+          assert not blocked_tasks["ok"] and "Administrator" in blocked_tasks["error"], "Non-admin access guard failed"
+
+          import dropdex_cloud_core as core
+          original_cards, original_users, original_new_users = core.filtered_cards, core.get_user_page, core.get_new_user_rows
+          try:
+              core.filtered_cards = lambda params: {"items": [{"id": "test-card"}], "total": 1}
+              core.get_user_page = lambda params: {"items": [{"ID": "test-user"}], "total": 1}
+              core.get_new_user_rows = lambda limit: [{"ID": "new-user"}]
+              cards = _dispatch_api({"url": "/api/cards?q=test", "method": "GET"}, test_user)
+              users = _dispatch_api({"url": "/api/users?q=test", "method": "GET"}, test_user)
+              new_users = _dispatch_api({"url": "/api/users/new?limit=1", "method": "GET"}, test_user)
+              assert cards["data"]["total"] == 1, "Card search API did not return results"
+              assert users["data"]["items"][0]["ID"] == "test-user", "User search API did not return results"
+              assert new_users["data"][0]["ID"] == "new-user", "New-user API did not return results"
+          finally:
+              core.filtered_cards, core.get_user_page, core.get_new_user_rows = original_cards, original_users, original_new_users
+          print("Dropdex Cloud UI, queued API bridge, admin scraper permissions and search routes OK")
           PY
