@@ -1,55 +1,46 @@
-# Dropdex – Tauschbörse
+# Dropdex – Tauschbörse (Desktop)
 
-## Starten
+Die neue Anwendung ersetzt das bisherige Streamlit-System. Sie ist eine **Windows-Desktop-Anwendung mit pywebview** und startet lokal auf `127.0.0.1:8786`.
 
-Die Streamlit-Anwendung startet über **dropdex_tausch_matcher_app.py**:
+## Installation und Start
 
-```bash
-pip install -r requirements.txt
-streamlit run dropdex_tausch_matcher_app.py
+```powershell
+py -m pip install -r requirements.txt
+py -m playwright install chromium
+py dropdex_tausch_matcher_app.py
 ```
 
-`app.py` bleibt als Kompatibilitäts-Weiterleitung erhalten, damit bestehende Deployments mit diesem Dateipfad weiterhin starten können.
+Alternativ bleibt `app.py` als Start-Weiterleitung erhalten:
 
-## Streamlit-Cloud-Secrets
-
-Unter **App settings → Secrets** müssen die folgenden Werte als oberste Schlüssel eingetragen werden:
-
-```toml
-TWITCH_CLIENT_ID = "DEINE_TWITCH_CLIENT_ID"
-TWITCH_CLIENT_SECRET = "DEIN_TWITCH_CLIENT_SECRET"
-TWITCH_REDIRECT_URI = "https://DEINE-APP.streamlit.app"
+```powershell
+py app.py
 ```
 
-Die Redirect-URL muss exakt mit der OAuth-Redirect-URL in der Twitch Developer Console übereinstimmen.
+Unter Windows benötigt pywebview die Microsoft Edge WebView2 Runtime.
 
-Für Firestore kann der Service Account als `[firebase]`-Block hinterlegt werden:
+## Einmalige Login-Konfiguration
 
-```toml
-[firebase]
-type = "service_account"
-project_id = "DEIN_FIREBASE_PROJEKT"
-private_key_id = "..."
-private_key = """-----BEGIN PRIVATE KEY-----
-...
------END PRIVATE KEY-----"""
-client_email = "..."
-client_id = "..."
-token_uri = "https://oauth2.googleapis.com/token"
-```
+1. Kopiere `.env.example` nach `.env`.
+2. Trage Twitch Client ID und Client Secret ein.
+3. Registriere exakt diese Twitch OAuth Redirect URL: `http://127.0.0.1:8786/auth/twitch/callback`.
+4. Lege den Firebase-Service-Account als `firebase-key.json` neben die Python-Dateien. Die Datei wird von Git ausgeschlossen. Alternativ kannst du `GOOGLE_APPLICATION_CREDENTIALS` auf einen lokalen Pfad setzen.
+5. Starte die Anwendung erneut.
 
-Alternativ kann der vollständige Service-Account-JSON-Inhalt als `firebase_json`-Secret gespeichert werden. Zugangsdaten gehören niemals in GitHub.
+**Wichtig:** Verwende für Firebase dasselbe Projekt wie in der bisherigen Dropdex-Version. Die Anmeldung nutzt dieselben Firestore-Collections (`users`, `twitch_index`, `sessions`, `meta`). Bestehende Twitch-Konten, Rollen und Freigaben bleiben dadurch in derselben zentralen Datenbank erhalten. Firebase- und Twitch-Schlüssel niemals in GitHub hochladen.
 
-## Login, Rollen und Freigabe
+## Login, Admin, Support und Freigabe
 
-- Anmeldung erfolgt über Twitch OAuth.
-- Benutzerkonten, Freigaben, Rollen und Login-Sitzungen bleiben in der bestehenden Firestore-Datenbank gespeichert.
-- Neue Konten sind zunächst nicht freigegeben und sehen bis zur Entscheidung nur den Wartehinweis.
-- Admins können Benutzer verwalten, Admin-/Supporter-Rollen vergeben, freigeben, sperren, entsperren und Freigaben gesammelt entziehen.
-- Supporter können normale Benutzer freigeben und moderieren. Sie können keine Admin- oder Supporter-Rechte vergeben und keine Benutzer auf ihrem Rang oder darüber moderieren.
-- Gesperrte Konten erhalten keinen Zugang zur Tauschbörse.
-- Der Wartungsmodus bleibt erhalten; Admins können währenddessen weiterarbeiten.
+- Twitch OAuth mit dauerhafter Firestore-Sitzung.
+- Neue Konten warten auf Freigabe; gesperrte oder nicht freigegebene Konten erhalten keinen Zugang.
+- Die bisherigen Bootstrap-Admin- und Supporter-Twitch-IDs bleiben erhalten.
+- Admins können Konten freigeben, sperren, entsperren, Freigaben entziehen, Admin-/Supporter-Rollen vergeben und alle Nicht-Admin-Freigaben gesammelt zurücksetzen.
+- Supporter können normale Nutzer freigeben und moderieren, aber keine Rollen vergeben oder Konten mit gleichem/höherem Rang moderieren.
+- Angemeldete Nutzer können Supportberichte erstellen. Diagnoseprotokolle und Ticketübersicht sind Admins und Supportern vorbehalten.
+- Freigabe- und Rollenprüfungen liegen zusätzlich serverseitig an den API-Endpunkten.
 
-## Wichtiger Hinweis zur Datenübernahme
+## Datenhaltung und Betriebsgrenze
 
-Die neue `app.py` verwendet dieselben Firestore-Module und dieselbe Datenstruktur wie der bisherige Stand. Es wird keine neue Benutzer-Datenbank angelegt. Bestehende Konten und Freigaben bleiben dadurch in derselben Datenquelle erhalten.
+- **Konten und Freigaben:** zentral in Firestore.
+- **Kartenarchiv, lokale Sammlungsdaten, Tauschlisten, Einstellungen und Backups:** im Datenordner `dropdex_archiv_daten` auf diesem Windows-PC.
+
+Die neue pywebview-Anwendung ist kein Streamlit-Cloud-Dienst und bindet ihr Backend absichtlich nur an `127.0.0.1`. Lokale Archiv- und Community-Daten werden nicht automatisch zwischen mehreren PCs synchronisiert oder öffentlich bereitgestellt. Für eine gemeinsame Online-Tauschbörse über mehrere PCs wäre zusätzlich ein zentraler Server bzw. eine zentrale Datenablage erforderlich.
