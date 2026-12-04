@@ -45,6 +45,9 @@ jobs:
           assert 'id="cardsView"' in rendered, "Original Kartenarchiv view missing"
           assert 'id="usersView"' in rendered, "Original User-Scraper view missing"
           assert 'data-tab="admin-monitor"' in rendered, "Admin scraper navigation missing"
+          assert 'id="autoSearchToggle"' in rendered, "Admin automatic search switch missing"
+          assert "function toggleAutoSearch()" in rendered, "Automatic search switch action missing"
+          assert "function refreshAutoSearchStatus()" in rendered, "Automatic search status panel missing"
 
           auth = _dispatch_api({"url": "/api/auth/status", "method": "GET"}, test_user)
           assert auth["ok"], "Embedded auth status API failed"
@@ -52,6 +55,29 @@ jobs:
           assert auth["data"]["oauth_configured"] is True, "Embedded auth OAuth status missing"
           assert auth["data"]["authenticated"] is True, "Embedded auth user is not authenticated"
           assert auth["data"]["user"]["twitch_username"] == "CI", "Embedded auth user details missing"
+
+          original_auto_status, original_auto_set = core.auto_search_status, core.set_auto_search_enabled
+          try:
+              core.auto_search_status = lambda: {"enabled": False, "playwright_available": True, "catalog_running": False}
+              core.set_auto_search_enabled = lambda enabled: {
+                  "ok": True, "enabled": bool(enabled),
+                  "settings": {"auto_search_enabled": bool(enabled)},
+                  "message": "automatic search test",
+              }
+              auto_status = _dispatch_api({"url": "/api/admin/auto-search", "method": "GET"}, test_user)
+              auto_on = _dispatch_api(
+                  {"url": "/api/admin/auto-search", "method": "POST", "body": {"enabled": True}},
+                  test_user,
+              )
+              blocked_auto = _dispatch_api(
+                  {"url": "/api/admin/auto-search", "method": "POST", "body": {"enabled": True}},
+                  {**test_user, "is_admin": False},
+              )
+              assert auto_status["ok"] and auto_status["data"]["enabled"] is False, "Admin automatic-search status route failed"
+              assert auto_on["ok"] and auto_on["data"]["enabled"] is True, "Admin automatic-search switch route failed"
+              assert not blocked_auto["ok"] and "Administrator" in blocked_auto["error"], "Non-admin automatic-search access guard failed"
+          finally:
+              core.auto_search_status, core.set_auto_search_enabled = original_auto_status, original_auto_set
 
           admin_tasks = _dispatch_api({"url": "/api/admin/tasks", "method": "GET"}, test_user)
           assert admin_tasks["ok"], "Admin cannot access the scraper task endpoint"
@@ -75,5 +101,5 @@ jobs:
               assert new_users["data"][0]["ID"] == "new-user", "New-user API did not return results"
           finally:
               core.filtered_cards, core.get_user_page, core.get_new_user_rows = original_cards, original_users, original_new_users
-          print("Dropdex Cloud UI, queued API bridge, admin scraper permissions and search routes OK")
+          print("Dropdex Cloud UI, queued API bridge, admin scraper permissions, auto search and search routes OK")
           PY
