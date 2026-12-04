@@ -455,16 +455,7 @@ def render_login_gate() -> bool:
                 f'{badge_html}</div></div>',
                 unsafe_allow_html=True,
             )
-            if user["is_admin"]:
-                maint_now = maintenance.is_maintenance_mode()
-                maint_on = st.toggle(
-                    "🚧 Wartungsmodus", value=maint_now, key="maintenance_toggle",
-                    help="An: nur du (Admin) kommst noch rein, alle anderen sehen "
-                         "eine Wartungsseite.",
-                )
-                if maint_on != maint_now:
-                    maintenance.set_maintenance_mode(maint_on)
-                    st.rerun()
+            # Der Wartungsschalter befindet sich zentral unter Admin > Monitoring.
             if st.button("🚪  Ausloggen", key="btn_logout", use_container_width=True):
                 token = st.session_state.get("session_token")
                 if token:
