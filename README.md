@@ -1,6 +1,6 @@
 # Dropdex Kartenarchiv – Streamlit Cloud
 
-Die Online-Anwendung verwendet die **Originaloberfläche des Dropdex-Kartenarchivs** aus der Desktop-Fassung. Sie läuft in Streamlit Community Cloud; es wird keine Windows-Desktop-App und kein lokaler HTTP-Server gestartet.
+Die Online-Anwendung verwendet die **Originaloberfläche des Dropdex-Kartenarchivs** aus der Desktop-Fassung. `app.py` ist der Haupt-Einstiegspunkt; `dropdex_tausch_matcher_app.py` bleibt als kompatibler Alternativname erhalten. Beide starten dieselbe Anwendung in Streamlit Community Cloud. Es wird keine Windows-Desktop-App und kein lokaler HTTP-Server gestartet.
 
 ## Online-Betrieb
 
@@ -8,7 +8,7 @@ Die bestehende Adresse bleibt erhalten:
 
 https://dropdex-tausch-b-rse-mnxhl4aekwsmstyejkba3n.streamlit.app/
 
-`app.py` startet `dropdex_tausch_matcher_app.py`. Diese bindet die Twitch-Anmeldung ein und zeigt die originale dunkle Dropdex-Weboberfläche über `dropdex_streamlit_ui.py` an. Die API-Aufrufe der Oberfläche werden serverseitig verarbeitet.
+`app.py` bindet die Twitch-Anmeldung ein und zeigt die originale dunkle Dropdex-Weboberfläche über `dropdex_streamlit_ui.py` an. `dropdex_tausch_matcher_app.py` importiert denselben Einstiegspunkt. Die API-Aufrufe der Oberfläche werden serverseitig verarbeitet.
 
 ## Originaloberfläche und Bereiche
 
