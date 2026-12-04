@@ -42,6 +42,154 @@ def _build_html(user: dict[str, Any]) -> str:
         return _HTML_CACHE
 
     html = core.build_html()
+
+    # Epischer Aufbau der Dropdex-Oberfläche direkt nach erfolgreichem Login.
+    # Der Cloud-UI-Renderer wird erst nach dem serverseitig bestätigten Twitch-Login
+    # aufgerufen; die Animation kann daher niemals das Login-Gate ersetzen.
+    arrival_style = r"""
+<style id="ddx-login-arrival-v1">
+html.ddx-entering,html.ddx-entering body{overflow:hidden!important}
+html.ddx-entering .app{opacity:0!important;visibility:hidden!important;transform:translateY(28px) scale(.975);filter:blur(12px)}
+#ddx-launch{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,#25245b 0%,#11172d 38%,#070b15 76%);color:#f5f7ff;opacity:1;transform:scale(1);transition:opacity .85s ease,transform .85s cubic-bezier(.2,.8,.2,1),filter .85s ease;font-family:Segoe UI,Inter,Arial,sans-serif}
+#ddx-launch:before{content:"";position:absolute;inset:-40%;background:repeating-linear-gradient(90deg,transparent 0 59px,#9ca8ff0b 60px),repeating-linear-gradient(0deg,transparent 0 59px,#9ca8ff0b 60px);transform:perspective(500px) rotateX(62deg) scale(1.8);transform-origin:50% 70%;animation:ddxGridRise 7s linear infinite}
+#ddx-launch:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 28%,#030610b9 100%)}
+#ddx-launch.ddx-out{opacity:0;transform:scale(1.045);filter:blur(12px);pointer-events:none}
+.ddx-skip{position:absolute;z-index:5;right:26px;top:24px;border:1px solid #ffffff36;border-radius:999px;background:#ffffff0b;color:#dce4ff;padding:9px 16px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;backdrop-filter:blur(12px);cursor:pointer}
+.ddx-skip:hover{background:#ffffff1a;border-color:#a99bff}
+.ddx-starfield{position:absolute;inset:0;overflow:hidden}
+.ddx-starfield i{position:absolute;width:3px;height:3px;border-radius:50%;background:#d9e3ff;box-shadow:0 0 12px 3px #8e9dff99;animation:ddxStarDrift var(--dur,5s) ease-in-out infinite;animation-delay:var(--delay,0s);opacity:0}
+.ddx-orbit{position:absolute;width:min(66vw,650px);aspect-ratio:1;border:1px solid #9a8cff27;border-radius:50%;box-shadow:inset 0 0 70px #6457ff12,0 0 70px #7469ff12;animation:ddxOrbit 24s linear infinite}
+.ddx-orbit:before,.ddx-orbit:after{content:"";position:absolute;inset:9%;border:1px dashed #9c92ff30;border-radius:50%}
+.ddx-orbit:after{inset:20%;border-style:solid;border-color:#64e4e01d;animation:ddxOrbit 16s linear infinite reverse}
+.ddx-launch-content{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;text-align:center;padding:32px 22px;width:min(760px,94vw)}
+.ddx-card-stage{position:relative;width:210px;height:170px;margin-bottom:8px;perspective:900px}
+.ddx-float-card{position:absolute;left:50%;top:50%;width:92px;height:128px;margin:-64px 0 0 -46px;border:1px solid #ffffff78;border-radius:14px;background:linear-gradient(145deg,#42447e,#181e39 64%,#11172c);box-shadow:0 18px 55px #03051099,inset 0 0 28px #b4aaff20;display:grid;place-items:center;font-size:39px;transform-style:preserve-3d;animation:ddxCardsAssemble 2.2s cubic-bezier(.2,.8,.2,1) both}
+.ddx-float-card:nth-child(1){--rot:-22deg;--x:-77px;--y:5px;animation-delay:.05s}
+.ddx-float-card:nth-child(2){--rot:-10deg;--x:-40px;--y:-8px;animation-delay:.16s}
+.ddx-float-card:nth-child(3){--rot:0deg;--x:0px;--y:-18px;animation-delay:.27s;border-color:#e4c879;background:linear-gradient(145deg,#79613b,#24213b 70%,#15182b);box-shadow:0 0 38px #f1c56c36,0 18px 55px #03051099}
+.ddx-float-card:nth-child(4){--rot:11deg;--x:40px;--y:-8px;animation-delay:.38s}
+.ddx-float-card:nth-child(5){--rot:23deg;--x:77px;--y:5px;animation-delay:.49s}
+.ddx-emblem{position:absolute;left:50%;top:50%;width:62px;height:62px;margin:-31px;border-radius:20px;display:grid;place-items:center;font-size:31px;background:linear-gradient(135deg,#9c8cff,#4e43a9);box-shadow:0 0 42px #9687ff9c,0 12px 34px #060817aa;animation:ddxEmblemPulse 2.2s ease-in-out infinite alternate}
+.ddx-launch-kicker{color:#a7a5ff;font-size:11px;font-weight:800;letter-spacing:.34em;text-transform:uppercase;margin-top:8px}
+.ddx-launch-title{margin:13px 0 5px;font-weight:900;line-height:.98;letter-spacing:-.055em;font-size:clamp(38px,7vw,72px);text-shadow:0 8px 45px #9b8cff40}
+.ddx-launch-title span{display:block;background:linear-gradient(95deg,#fff 8%,#c2bbff 38%,#68e7de 70%,#fff 94%);background-size:220% auto;color:transparent;background-clip:text;-webkit-background-clip:text;animation:ddxTitleShine 3.2s linear infinite}
+.ddx-launch-sub{color:#aeb9d5;font-size:14px;letter-spacing:.04em;margin:12px 0 26px}
+.ddx-progress-shell{width:min(390px,78vw);height:5px;border-radius:99px;background:#ffffff18;overflow:hidden;box-shadow:0 0 18px #8274ff22}
+.ddx-progress-fill{height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#7668ff,#52d9d0,#f1d08a);box-shadow:0 0 18px #9a8cff;transition:width .12s linear}
+.ddx-progress-label{display:flex;justify-content:space-between;gap:14px;width:min(390px,78vw);margin-top:12px;color:#95a2c2;font-size:11px;letter-spacing:.06em}
+.ddx-progress-label b{color:#e4e9ff;font-weight:700}
+.ddx-phases{display:flex;align-items:center;justify-content:center;gap:9px;margin-top:26px;flex-wrap:wrap}
+.ddx-phase{display:flex;align-items:center;gap:7px;color:#667390;font-size:10px;letter-spacing:.07em;text-transform:uppercase;transition:color .3s ease}
+.ddx-phase i{width:7px;height:7px;border-radius:50%;background:#3a4562;box-shadow:0 0 0 4px #ffffff08}
+.ddx-phase.active{color:#d9dcff}.ddx-phase.active i{background:#71e1d7;box-shadow:0 0 12px #71e1d7}
+.ddx-phase.done{color:#9eadd0}.ddx-phase.done i{background:#a18fff;box-shadow:0 0 10px #a18fff}
+.ddx-phase-line{width:22px;height:1px;background:#53608066}
+.ddx-build-in{animation:ddxPanelBuild .8s cubic-bezier(.16,.84,.24,1) both;animation-delay:var(--ddx-delay,0ms)}
+.ddx-build-side{animation:ddxSideBuild .9s cubic-bezier(.16,.84,.24,1) both}
+@keyframes ddxGridRise{from{background-position:0 0,0 0}to{background-position:0 420px,420px 0}}
+@keyframes ddxOrbit{to{transform:rotate(360deg)}}
+@keyframes ddxStarDrift{0%,100%{opacity:0;transform:translate3d(0,12px,0) scale(.6)}50%{opacity:.9;transform:translate3d(10px,-20px,0) scale(1.2)}}
+@keyframes ddxCardsAssemble{0%{opacity:0;transform:translate3d(calc(var(--x)*2),calc(var(--y) + 100px),-240px) rotateY(80deg) rotateZ(var(--rot)) scale(.5)}65%{opacity:1}100%{opacity:1;transform:translate3d(var(--x),var(--y),0) rotateY(0) rotateZ(var(--rot)) scale(1)}}
+@keyframes ddxEmblemPulse{from{transform:scale(.94);box-shadow:0 0 30px #9687ff77,0 12px 34px #060817aa}to{transform:scale(1.06);box-shadow:0 0 58px #9687ffbd,0 12px 34px #060817aa}}
+@keyframes ddxTitleShine{to{background-position:220% center}}
+@keyframes ddxPanelBuild{from{opacity:0;transform:translateY(24px) scale(.99);filter:blur(7px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}
+@keyframes ddxSideBuild{from{opacity:0;transform:translateX(-28px);filter:blur(6px)}to{opacity:1;transform:translateX(0);filter:blur(0)}}
+@media(max-width:700px){.ddx-launch-sub{font-size:12px}.ddx-phases{gap:7px}.ddx-phase{font-size:9px}.ddx-phase-line{width:12px}.ddx-skip{right:12px;top:12px}.ddx-card-stage{transform:scale(.85);margin-bottom:-6px}}
+@media(prefers-reduced-motion:reduce){#ddx-launch:before,.ddx-orbit,.ddx-orbit:after,.ddx-float-card,.ddx-emblem,.ddx-launch-title span,.ddx-starfield i{animation:none!important}.ddx-build-in,.ddx-build-side{animation:none!important}}
+</style>
+<script>document.documentElement.classList.add('ddx-entering');</script>
+"""
+    arrival_markup = r"""
+<div id="ddx-launch" role="status" aria-live="polite" aria-label="Dropdex TauschBörse wird aufgebaut">
+ <div class="ddx-starfield" aria-hidden="true"></div><div class="ddx-orbit" aria-hidden="true"></div>
+ <button class="ddx-skip" type="button" id="ddx-skip-intro">Überspringen ↗</button>
+ <div class="ddx-launch-content">
+  <div class="ddx-card-stage" aria-hidden="true">
+   <div class="ddx-float-card">🌌</div><div class="ddx-float-card">✨</div><div class="ddx-float-card">🎴</div><div class="ddx-float-card">💎</div><div class="ddx-float-card">⚡</div>
+   <div class="ddx-emblem">🎴</div>
+  </div>
+  <div class="ddx-launch-kicker">Deine Community. Deine Sammlung.</div>
+  <h1 class="ddx-launch-title">Dropdex <span>TauschBörse</span></h1>
+  <p class="ddx-launch-sub">Deine Dropdex-Welt wird zum Leben erweckt.</p>
+  <div class="ddx-progress-shell"><div class="ddx-progress-fill" id="ddx-progress-fill"></div></div>
+  <div class="ddx-progress-label"><b id="ddx-progress-text">Verbindung zur Dropdex-Welt wird aufgebaut …</b><span id="ddx-progress-percent">0%</span></div>
+  <div class="ddx-phases" aria-hidden="true">
+   <span class="ddx-phase active"><i></i>Verbindung</span><span class="ddx-phase-line"></span>
+   <span class="ddx-phase"><i></i>Archiv</span><span class="ddx-phase-line"></span>
+   <span class="ddx-phase"><i></i>Community</span><span class="ddx-phase-line"></span>
+   <span class="ddx-phase"><i></i>Startklar</span>
+  </div>
+ </div>
+</div>
+"""
+    arrival_script = r"""
+<script>
+(function(){
+ const layer=document.getElementById('ddx-launch');
+ if(!layer)return;
+ const root=document.documentElement;
+ const fill=document.getElementById('ddx-progress-fill');
+ const label=document.getElementById('ddx-progress-text');
+ const percent=document.getElementById('ddx-progress-percent');
+ const phases=Array.from(layer.querySelectorAll('.ddx-phase'));
+ const stars=layer.querySelector('.ddx-starfield');
+ for(let i=0;i<42;i++){
+  const star=document.createElement('i');
+  star.style.left=(Math.random()*100)+'%';
+  star.style.top=(Math.random()*100)+'%';
+  star.style.setProperty('--delay',(-Math.random()*6)+'s');
+  star.style.setProperty('--dur',(3.5+Math.random()*5)+'s');
+  stars.appendChild(star);
+ }
+ const reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const duration=reduced?80:5400;
+ const stages=[
+  [0,'Verbindung zur Dropdex-Welt wird aufgebaut …'],
+  [1250,'Karten und Sammlungen werden zusammengeführt …'],
+  [2650,'Decks, Profile und Community werden geladen …'],
+  [4050,'Die TauschBörse wird startklar gemacht …'],
+  [5000,'Alles bereit – willkommen bei Dropdex!']
+ ];
+ const buildTargets=Array.from(document.querySelectorAll('.app > .side,.app > .main > .top,.app > .main > .stats,.app > .main > #syncBanner,.app > .main > #warningBanner,.app > .main > section'));
+ let started=0,finished=false;
+ function finish(){
+  if(finished)return;
+  finished=true;
+  fill.style.width='100%';
+  percent.textContent='100%';
+  label.textContent='Alles bereit – willkommen bei Dropdex!';
+  phases.forEach((phase,index)=>{phase.classList.toggle('done',index<4);phase.classList.toggle('active',index===3);});
+  buildTargets.forEach((node,index)=>{
+   node.classList.add(node.classList.contains('side')?'ddx-build-side':'ddx-build-in');
+   if(!node.classList.contains('side'))node.style.setProperty('--ddx-delay',Math.min(index*105,760)+'ms');
+  });
+  root.classList.remove('ddx-entering');
+  root.classList.add('ddx-revealed');
+  layer.classList.add('ddx-out');
+  window.setTimeout(()=>{if(layer.parentNode)layer.parentNode.removeChild(layer);},900);
+ }
+ function tick(now){
+  if(!started)started=now;
+  const elapsed=now-started;
+  const pct=Math.min(100,elapsed/duration*100);
+  fill.style.width=pct+'%';
+  percent.textContent=Math.round(pct)+'%';
+  let active=0;
+  for(let i=0;i<stages.length;i++){if(elapsed>=stages[i][0])active=i;}
+  label.textContent=stages[active][1];
+  phases.forEach((phase,index)=>{phase.classList.toggle('done',index<Math.min(active,4));phase.classList.toggle('active',index===Math.min(active,3));});
+  if(elapsed>=duration)finish();else window.requestAnimationFrame(tick);
+ }
+ document.getElementById('ddx-skip-intro').addEventListener('click',finish);
+ if(reduced)window.setTimeout(finish,80);else window.requestAnimationFrame(tick);
+})();
+</script>
+"""
+    if "</head>" not in html or "<body>" not in html or "</body>" not in html:
+        raise RuntimeError("Die HTML-Struktur für die Login-Aufbauanimation wurde nicht gefunden.")
+    html = html.replace("</head>", arrival_style + "</head>", 1)
+    html = html.replace("<body>", "<body>" + arrival_markup, 1)
+    html = html.replace("</body>", arrival_script + "</body>", 1)
     original_api = "async function api(url,opts={}){const r=await fetch(url,opts);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}"
     bridge_api = r"""
 const __ddxPending = new Map();
