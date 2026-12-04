@@ -37,9 +37,41 @@ import requests
 # Falls du es trotzdem direkt im Code eintragen willst, ersetze einfach die
 # Platzhalter-Strings in den os.environ.get(...)-Aufrufen unten.
 # ---------------------------------------------------------------------------
-CLIENT_ID = os.environ.get("TWITCH_CLIENT_ID", "DEINE_CLIENT_ID_HIER")
-CLIENT_SECRET = os.environ.get("TWITCH_CLIENT_SECRET", "DEIN_CLIENT_SECRET_HIER")
-REDIRECT_URI = os.environ.get("TWITCH_REDIRECT_URI", "http://localhost:8501")
+def _config_value(name: str, default: str = "") -> str:
+    """Liest Konfiguration bevorzugt aus Streamlit-Secrets, sonst aus Env-Variablen.
+
+    Streamlit Community Cloud stellt Werte aus dem Secrets-Bereich über st.secrets
+    bereit, nicht automatisch als os.environ-Variablen.
+    """
+    env_value = os.environ.get(name)
+    if env_value and env_value.strip():
+        return env_value.strip()
+
+    try:
+        import streamlit as st
+        secret_value = st.secrets.get(name)
+        if secret_value is not None and str(secret_value).strip():
+            return str(secret_value).strip()
+    except Exception:  # noqa: BLE001 - lokal kann es bewusst keine Secrets-Datei geben
+        pass
+
+    return default
+
+
+CLIENT_ID = _config_value("TWITCH_CLIENT_ID", "DEINE_CLIENT_ID_HIER")
+CLIENT_SECRET = _config_value("TWITCH_CLIENT_SECRET", "DEIN_CLIENT_SECRET_HIER")
+REDIRECT_URI = _config_value("TWITCH_REDIRECT_URI", "http://localhost:8501")
+
+
+def is_configured() -> bool:
+    """Prüft, ob echte Twitch-OAuth-Zugangsdaten hinterlegt sind."""
+    return bool(
+        CLIENT_ID
+        and CLIENT_ID != "DEINE_CLIENT_ID_HIER"
+        and CLIENT_SECRET
+        and CLIENT_SECRET != "DEIN_CLIENT_SECRET_HIER"
+        and REDIRECT_URI
+    )
 
 AUTHORIZE_URL = "https://id.twitch.tv/oauth2/authorize"
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
