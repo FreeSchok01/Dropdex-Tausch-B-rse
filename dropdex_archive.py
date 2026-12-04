@@ -420,6 +420,19 @@ def sync_catalog(max_pages: int = 3, progress=None, delay_seconds: float = 0.35)
         session.close()
 
 
+def load_deck_ids(limit: int = 30000) -> list[str]:
+    """Return all deck IDs present in the persistent public archive."""
+    fs = _client()
+    values = set()
+    query = fs.collection(DECK_COLLECTION).limit(max(1, min(int(limit), 50000)))
+    for snap in query.stream():
+        data = snap.to_dict() or {}
+        site_id = str(data.get("site_deck_id") or "").strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]{8,100}", site_id):
+            values.add(site_id)
+    return sorted(values)
+
+
 def load_catalog(limit: int = 30000) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     fs = _client()
     meta_snap = fs.collection(META_COLLECTION).document("catalog").get()
