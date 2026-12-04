@@ -199,6 +199,42 @@ def save_catalog_db(data: dict[str, Any], previous: dict[str, Any] | None = None
     fs.collection("dropdex_cloud_catalog_meta").document("state").set(metadata)
 
 
+def save_catalog_deck_checkpoints(decks: list[dict[str, Any]]) -> int:
+    """Persistiert neu gefundene Decks sofort, ohne den bestehenden Katalog zu löschen.
+
+    Der vollständige Katalogabgleich kann lange dauern. Diese Upserts stellen sicher,
+    dass bereits gelesene Decks einen Prozess-Neustart oder einen abgebrochenen Scan
+    überstehen. Karten werden weiterhin gesammelt und beim regulären Katalogspeichern
+    in ihrer eigenen Collection geschrieben.
+    """
+    fs = _client()
+    col = fs.collection("dropdex_cloud_catalog_decks")
+    records: dict[str, dict[str, Any]] = {}
+    for source in decks:
+        if not isinstance(source, dict):
+            continue
+        record = {str(key): value for key, value in source.items() if key != "cards"}
+        key = str(record.get("site_deck_id") or record.get("id") or "").strip()
+        if not key:
+            continue
+        records[key] = record
+
+    batch = fs.batch()
+    pending = 0
+    saved = 0
+    for key, record in records.items():
+        batch.set(col.document(_catalog_record_id(key)), record, merge=True)
+        pending += 1
+        saved += 1
+        if pending >= 400:
+            batch.commit()
+            batch = fs.batch()
+            pending = 0
+    if pending:
+        batch.commit()
+    return saved
+
+
 def load_search_settings(default: dict[str, Any]) -> dict[str, Any]:
     snap = _collection("dropdex_cloud_settings").document("scraper").get()
     if not snap.exists:
