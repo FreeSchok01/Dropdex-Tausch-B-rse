@@ -1391,32 +1391,55 @@ class ScraperTaskManager:
         self.reload_jobs()
 
     def _persist_jobs_locked(self) -> None:
-        TASK_QUEUE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        temp = TASK_QUEUE_FILE.with_suffix(TASK_QUEUE_FILE.suffix + ".tmp")
-        temp.write_text(json.dumps({"version": 1, "updated_at": now_iso(), "jobs": self._jobs[-1500:]}, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temp, TASK_QUEUE_FILE)
+        payload = {
+            "version": 1,
+            "updated_at": now_iso(),
+            "jobs": self._jobs[-1500:],
+        }
+        try:
+            cloud_store.save_chunked(
+                "dropdex_cloud_runtime",
+                "scraper_task_queue",
+                payload,
+                {"jobs": len(payload["jobs"])},
+            )
+        except Exception:
+            logging.exception("Scraper-Warteschlange konnte nicht in Firestore gespeichert werden")
+        # Lokaler Fallback dient nur dem aktuellen Container und ist nicht die Datenquelle.
+        try:
+            TASK_QUEUE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            temp = TASK_QUEUE_FILE.with_suffix(TASK_QUEUE_FILE.suffix + ".tmp")
+            temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temp, TASK_QUEUE_FILE)
+        except Exception:
+            logging.exception("Temporäre Scraper-Warteschlange konnte nicht geschrieben werden")
 
     def reload_jobs(self) -> None:
-        """Lädt offene Aufgaben; vor einem früheren Absturz laufende Aufgaben werden erneut eingereiht."""
+        """Lädt offene Aufgaben aus Firestore; unterbrochene Läufe werden erneut eingereiht."""
         with self._lock:
             loaded: list[dict[str, Any]] = []
-            if TASK_QUEUE_FILE.exists():
+            data = None
+            try:
+                data = cloud_store.load_chunked("dropdex_cloud_runtime", "scraper_task_queue")
+            except Exception:
+                logging.exception("Firestore-Scraper-Warteschlange konnte nicht gelesen werden")
+            if not isinstance(data, dict) and TASK_QUEUE_FILE.exists():
                 try:
                     data = json.loads(TASK_QUEUE_FILE.read_text(encoding="utf-8"))
-                    raw_jobs = data.get("jobs", []) if isinstance(data, dict) else []
-                    for raw in raw_jobs[-1500:]:
-                        if not isinstance(raw, dict) or not raw.get("id") or not raw.get("category"):
-                            continue
-                        job = dict(raw)
-                        if job.get("status") in {"queued", "running"}:
-                            if job.get("status") == "running":
-                                self._recovered_jobs += 1
-                            job["status"] = "queued"
-                            job["recovered"] = True
-                            job.pop("started_at", None)
-                        loaded.append(job)
                 except Exception:
-                    logging.exception("Persistente Scraper-Aufgaben konnten nicht geladen werden")
+                    logging.exception("Lokaler Scraper-Warteschlangen-Fallback konnte nicht gelesen werden")
+            raw_jobs = data.get("jobs", []) if isinstance(data, dict) else []
+            for raw in raw_jobs[-1500:]:
+                if not isinstance(raw, dict) or not raw.get("id") or not raw.get("category"):
+                    continue
+                job = dict(raw)
+                if job.get("status") in {"queued", "running"}:
+                    if job.get("status") == "running":
+                        self._recovered_jobs += 1
+                    job["status"] = "queued"
+                    job["recovered"] = True
+                    job.pop("started_at", None)
+                loaded.append(job)
             pending = [job for job in loaded if job.get("status") in {"queued", "running"}]
             completed = [job for job in loaded if job.get("status") not in {"queued", "running"}]
             self._jobs = pending + completed[-500:]
