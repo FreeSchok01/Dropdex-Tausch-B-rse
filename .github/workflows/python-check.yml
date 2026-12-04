@@ -28,6 +28,7 @@ jobs:
           import dropdex_archive
           import dropdex_cloud_store
           import dropdex_cloud_core
+          import dropdex_cloud_core as core
           from dropdex_streamlit_ui import _build_html, _dispatch_api
 
           test_user = {
