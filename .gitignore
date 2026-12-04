@@ -11,3 +11,6 @@ __pycache__/
 .streamlit/secrets.toml
 firebase-key.json
 *service-account*.json
+
+# Local desktop archive and generated data
+dropdex_archiv_daten/
