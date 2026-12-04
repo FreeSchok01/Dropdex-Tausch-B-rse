@@ -9250,7 +9250,7 @@ async function revokeAllApprovals(){
  const message=$('ddxAuthMessage'),status=$('ddxAuthStatus'),login=$('ddxAuthLogin'),logout=$('ddxAuthLogout'),retry=$('ddxAuthRetry'),userBox=$('ddxAuthUser');
  login.addEventListener('click',function(){login.disabled=true;login.textContent='Twitch-Login wird geöffnet …';window.location.href='/auth/twitch/start';});
  logout.addEventListener('click',async function(){try{await api('/api/auth/logout',{method:'POST',body:{}});}catch(e){console.warn('Dropdex logout request failed:',e);}window.location.reload();});
- retry.addEventListener('click',function(){window.refreshDropdexAuth(false);});
+ retry.addEventListener('click',function(){window.location.reload();});
  window.__dropdexAuthReady=false;window.__dropdexAuthApproved=false;window.__dropdexIsAdmin=false;window.__dropdexIsModerator=false;window.__dropdexCurrentUser=null;
  window.refreshDropdexAuth=async function(silent){
   const wasApproved=!!window.__dropdexAuthApproved;
