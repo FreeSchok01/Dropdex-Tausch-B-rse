@@ -134,7 +134,7 @@ def _parse_index_page(html: str, page_number: int) -> tuple[list[dict[str, Any]]
         int(x) for x in re.findall(r"[?&]page=(\d{1,4})", html, re.I)
         if x.isdigit()
     ]
-    total_pages = max(page_numbers, default=page_number)
+    total_pages = max(page_numbers, default=0)
     return list(decks.values()), total_pages
 
 
