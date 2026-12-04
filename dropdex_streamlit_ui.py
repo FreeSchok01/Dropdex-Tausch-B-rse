@@ -48,6 +48,8 @@ def _build_html(user: dict[str, Any]) -> str:
         return _HTML_CACHE
 
     html = core.build_html()
+    # Abfangen eines fehlerhaften älteren HTML-Caches mit einer Klammer am Ende der JS-Deklaration.
+    html = html.replace("deckCatalogOfficialTotal=0);", "deckCatalogOfficialTotal=0;")
     # Das umgebettete UI vertraut dem bereits serverseitig geprüften Streamlit-Konto.
     # Ein zweites Login-Overlay mit eigener API-Anfrage könnte bei langsamer Queue die
     # ganze Oberfläche verdecken; Rollen und Freigabe kommen daher direkt vom Server.
