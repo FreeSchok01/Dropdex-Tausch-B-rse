@@ -8969,7 +8969,7 @@ async function revokeAllApprovals(){
  document.body.appendChild(gate);
  const message=$('ddxAuthMessage'),status=$('ddxAuthStatus'),login=$('ddxAuthLogin'),logout=$('ddxAuthLogout'),retry=$('ddxAuthRetry'),userBox=$('ddxAuthUser');
  login.addEventListener('click',function(){login.disabled=true;login.textContent='Twitch-Login wird geöffnet …';window.location.href='/auth/twitch/start';});
- logout.addEventListener('click',async function(){try{await fetch('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});}catch(e){}window.location.reload();});
+ logout.addEventListener('click',async function(){try{await api('/api/auth/logout',{method:'POST',body:{}});}catch(e){console.warn('Dropdex logout request failed:',e);}window.location.reload();});
  retry.addEventListener('click',function(){window.refreshDropdexAuth(false);});
  window.__dropdexAuthReady=false;window.__dropdexAuthApproved=false;window.__dropdexIsAdmin=false;window.__dropdexIsModerator=false;window.__dropdexCurrentUser=null;
  window.refreshDropdexAuth=async function(silent){
@@ -8978,7 +8978,7 @@ async function revokeAllApprovals(){
   login.hidden=true;logout.hidden=true;retry.hidden=true;userBox.hidden=true;status.textContent='';
   if(!(silent&&wasApproved))message.textContent='Anmeldung und Kontofreigabe werden geprüft …';
   try{
-   const response=await fetch('/api/auth/status',{cache:'no-store'});const d=await response.json();window.__dropdexAuthReady=true;
+   const d=await api('/api/auth/status');window.__dropdexAuthReady=true;
    if(!d.database_ready){window.__dropdexAuthApproved=false;window.__dropdexIsAdmin=false;window.__dropdexIsModerator=false;gate.hidden=false;message.textContent='Die zentrale Konto-Datenbank ist noch nicht verbunden.';status.textContent=d.error||'Firebase-Zugangsdaten fehlen.';retry.hidden=false;return;}
    if(!d.oauth_configured){window.__dropdexAuthApproved=false;window.__dropdexIsAdmin=false;window.__dropdexIsModerator=false;gate.hidden=false;message.textContent='Der Twitch-Login ist noch nicht eingerichtet.';status.textContent='Hinterlege TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET und TWITCH_REDIRECT_URI sowie die bestehende Firebase-Konfiguration. Details stehen in README.md.';retry.hidden=false;return;}
    if(!d.authenticated){window.__dropdexAuthApproved=false;window.__dropdexIsAdmin=false;window.__dropdexIsModerator=false;window.__dropdexCurrentUser=null;gate.hidden=false;message.textContent='Melde dich mit deinem Twitch-Konto an, um die Tauschbörse zu nutzen.';login.hidden=false;status.textContent='Neue Konten benötigen zuerst die Freigabe durch Admin oder Support.';return;}
