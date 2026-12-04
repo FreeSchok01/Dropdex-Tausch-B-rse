@@ -62,7 +62,7 @@ def _build_html(user: dict[str, Any]) -> str:
         "is_banned": bool(user.get("is_banned")),
     }
     server_user_json = json.dumps(server_user, ensure_ascii=True).replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026")
-    auth_call = "window.refreshDropdexAuth(false);"
+    auth_call = "\n window.refreshDropdexAuth(false);\n"
     auth_bootstrap = (
         "const __dropdexServerAuthBootstrap = " + server_user_json + ";"
         "window.__dropdexAuthReady = true;"
@@ -89,7 +89,7 @@ def _build_html(user: dict[str, Any]) -> str:
     )
     if auth_call not in html:
         raise RuntimeError("Das eingebettete doppelte Login-Gate wurde nicht gefunden.")
-    html = html.replace(auth_call, auth_bootstrap, 1)
+    html = html.replace(auth_call, "\n" + auth_bootstrap + "\n", 1)
 
     # Epischer Aufbau der Dropdex-Oberfläche direkt nach erfolgreichem Login.
     # Der Cloud-UI-Renderer wird erst nach dem serverseitig bestätigten Twitch-Login
