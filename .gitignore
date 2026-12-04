@@ -1,10 +1,10 @@
-# Python
+# Python cache
 __pycache__/
 *.py[cod]
 *.pyo
 .pytest_cache/
 
-# Local environment and secrets
+# Secrets - never commit them
 .env
 .env.*
 !.env.example
@@ -12,5 +12,5 @@ __pycache__/
 firebase-key.json
 *service-account*.json
 
-# Local desktop archive and generated data
+# Local-only generated data / test files
 dropdex_archiv_daten/
