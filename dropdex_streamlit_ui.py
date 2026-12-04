@@ -213,27 +213,69 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
                 return {"ok": True, "data": core.filtered_cards(params)}
             if path == "/api/decks":
                 db = core.read_db_snapshot()
-                fields = ("id", "name", "streamer", "expected_cards", "visible_cards", "complete", "page", "site_deck_id", "deck_type", "is_event", "event_id", "event_name", "url")
+                fields = (
+                    "id", "name", "streamer", "expected_cards", "visible_cards", "complete",
+                    "page", "site_deck_id", "deck_type", "is_event", "event_id", "event_name", "url",
+                )
                 stats = db.get("stats", {}) if isinstance(db.get("stats"), dict) else {}
                 allowed_raw = stats.get("catalog_primary_deck_ids") if isinstance(stats.get("catalog_primary_deck_ids"), list) else []
                 if not allowed_raw:
                     allowed_raw = stats.get("collection_catalog_ids") if isinstance(stats.get("collection_catalog_ids"), list) else []
-                allowed = {core.clean_text(x) for x in allowed_raw if core.clean_text(x)}
-                unique = {}
+                allowed_ids = {core.clean_text(value) for value in allowed_raw if core.clean_text(value)}
+                catalog_index = core.streamer_catalog_index(db.get("streamer_catalog", []))
+                unique: dict[str, dict[str, Any]] = {}
                 for deck in db.get("decks", []):
                     if not isinstance(deck, dict) or deck.get("archive_only"):
                         continue
-                    sid = core.extract_site_deck_id(deck)
-                    if allowed and sid not in allowed:
+                    site_id = core.extract_site_deck_id(deck)
+                    if allowed_ids and site_id not in allowed_ids:
                         continue
-                    key = sid or core.clean_text(deck.get("id"))
-                    if key and (key not in unique or core.safe_int(deck.get("visible_cards")) > core.safe_int(unique[key].get("visible_cards"))):
-                        unique[key] = deck
-                items = [{k: d.get(k) for k in fields} for d in unique.values()]
-                items.sort(key=lambda d: (str(d.get("streamer") or "").casefold(), str(d.get("name") or "").casefold()))
+                    key = "site:" + site_id if site_id else "legacy:" + core.stable_id(
+                        core.clean_text(deck.get("name")), core.clean_text(deck.get("streamer"))
+                    )
+                    previous = unique.get(key)
+                    if previous is None:
+                        unique[key] = dict(deck)
+                    else:
+                        core.merge_deck_metadata(previous, deck)
+                        previous["visible_cards"] = max(
+                            core.safe_int(previous.get("visible_cards")), core.safe_int(deck.get("visible_cards"))
+                        )
+                        previous["expected_cards"] = max(
+                            core.safe_int(previous.get("expected_cards")), core.safe_int(deck.get("expected_cards"))
+                        )
+                        previous["complete"] = bool(previous.get("complete") or deck.get("complete"))
+                        previous["is_event"] = bool(previous.get("is_event") or deck.get("is_event"))
+
+                items = []
+                for deck in unique.values():
+                    item = {key: deck.get(key) for key in fields}
+                    streamer_meta = catalog_index.get(
+                        core.normalize_streamer_match_key(deck.get("streamer")), {}
+                    )
+                    item["dropdex_decks_reported"] = streamer_meta.get("reported_decks")
+                    item["dropdex_count_checked"] = streamer_meta.get("last_checked")
+                    item["dropdex_profile_url"] = streamer_meta.get("url", "")
+                    item["dropdex_archive_decks_found"] = (
+                        core.safe_int(streamer_meta.get("archive_decks_found")) if streamer_meta else 0
+                    )
+                    items.append(item)
+                items.sort(key=lambda deck: (
+                    core.clean_text(deck.get("streamer")).casefold(),
+                    bool(deck.get("is_event")),
+                    core.clean_text(deck.get("name")).casefold(),
+                ))
+                event_ids = {
+                    core.clean_text(item.get("site_deck_id"))
+                    for item in items if item.get("is_event") and item.get("site_deck_id")
+                }
                 return {"ok": True, "data": {
-                    "items": items, "catalog_ids_available": bool(allowed_raw),
+                    "items": items,
+                    "total": len(items),
+                    "event_decks": len(event_ids),
+                    "streamer_profiles": db.get("streamer_catalog", []),
                     "official_total": core.safe_int(db.get("total_decks_reported")),
+                    "catalog_ids_available": bool(allowed_ids),
                 }}
             if path == "/api/card":
                 db = core.read_db_snapshot()
