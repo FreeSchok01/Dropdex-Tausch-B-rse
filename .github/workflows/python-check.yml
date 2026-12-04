@@ -58,6 +58,15 @@ jobs:
           assert 'id="autoSearchToggle"' in rendered, "Admin automatic search switch missing"
           assert "function toggleAutoSearch()" in rendered, "Automatic search switch action missing"
           assert "function refreshAutoSearchStatus()" in rendered, "Automatic search status panel missing"
+          assert 'id="maintenanceToggle"' in rendered, "Admin maintenance switch missing"
+          assert "function toggleMaintenanceMode()" in rendered, "Maintenance switch action missing"
+          assert "function refreshMaintenanceStatus()" in rendered, "Maintenance status refresh missing"
+          import inspect, auth_ui
+          maintenance_source = inspect.getsource(auth_ui._render_maintenance_page)
+          assert "Sorry, wir warten gerade die Seite." in maintenance_source, "Public maintenance message missing"
+          assert "Admin-Anmeldung mit Twitch" in maintenance_source, "Admin Twitch login missing from maintenance page"
+          assert 'maintenance.is_maintenance_mode() and not user' in inspect.getsource(auth_ui.render_login_gate), "Unauthenticated public maintenance gate missing"
+          assert 'maintenance.is_maintenance_mode() and not user["is_admin"]' in inspect.getsource(auth_ui.render_login_gate), "Non-admin maintenance access guard missing"
           assert "const __dropdexServerAuthBootstrap =" in rendered, "Server-side auth bootstrap missing"
           assert "window.refreshDropdexAuth(false);" not in rendered, "Blocking duplicate auth request remains"
           assert "deckCatalogOfficialTotal=0);" not in rendered, "Malformed frontend state declaration remains"
@@ -68,6 +77,28 @@ jobs:
           assert auth["data"]["oauth_configured"] is True, "Embedded auth OAuth status missing"
           assert auth["data"]["authenticated"] is True, "Embedded auth user is not authenticated"
           assert auth["data"]["user"]["twitch_username"] == "CI", "Embedded auth user details missing"
+
+          import maintenance
+          original_maintenance_get, original_maintenance_set = maintenance.is_maintenance_mode, maintenance.set_maintenance_mode
+          try:
+              maintenance_state = {"on": False}
+              maintenance.is_maintenance_mode = lambda: maintenance_state["on"]
+              maintenance.set_maintenance_mode = lambda enabled: maintenance_state.update(on=bool(enabled))
+              maintenance_off = _dispatch_api({"url": "/api/admin/maintenance", "method": "GET"}, test_user)
+              maintenance_on = _dispatch_api(
+                  {"url": "/api/admin/maintenance", "method": "POST", "body": {"enabled": True}},
+                  test_user,
+              )
+              maintenance_blocked = _dispatch_api(
+                  {"url": "/api/admin/maintenance", "method": "POST", "body": {"enabled": False}},
+                  {**test_user, "is_admin": False},
+              )
+              assert maintenance_off["ok"] and maintenance_off["data"]["enabled"] is False, "Maintenance status endpoint failed"
+              assert maintenance_on["ok"] and maintenance_on["data"]["enabled"] is True, "Admin maintenance switch endpoint failed"
+              assert maintenance_state["on"] is True, "Maintenance state was not saved"
+              assert not maintenance_blocked["ok"] and "Administrator" in maintenance_blocked["error"], "Non-admin maintenance access guard failed"
+          finally:
+              maintenance.is_maintenance_mode, maintenance.set_maintenance_mode = original_maintenance_get, original_maintenance_set
 
           original_auto_status, original_auto_set = core.auto_search_status, core.set_auto_search_enabled
           try:
