@@ -6275,108 +6275,43 @@ def _background_trade_check(user_id: int, own_url: str) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Dropdex Kartenarchiv & Tauschbörse",
-        page_icon="🔄",
+        page_title="Dropdex Kartenarchiv",
+        page_icon="🎴",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="collapsed",
     )
-    if st.session_state.get("_profile_loader_version") != 3:
-        for cache_key in ("myprofile_inv", "search_pool", "data"):
-            st.session_state.pop(cache_key, None)
-        st.session_state["_profile_loader_version"] = 3
-    st.markdown(CSS.replace("%%BG_IMAGE_DATA_URI%%", f"data:image/jpeg;base64,{BG_IMAGE_B64}"), unsafe_allow_html=True)
-
     st.markdown(
-        '<div class="hero" style="padding-bottom:6px;">'
-        '<img class="hero-logo" src="https://i.ibb.co/fzYSQgkj/Free-Schok-Studio.png" alt="FreeSchok Studio Logo"/>'
-        '</div>',
+        """
+        <style>
+        #MainMenu,footer,[data-testid="stHeader"],[data-testid="stToolbar"]{visibility:hidden;height:0}
+        .block-container{max-width:100%!important;padding:0!important}
+        [data-testid="stAppViewContainer"]{background:#0b0e16}
+        [data-testid="stMain"]{padding:0!important}
+        iframe{border:0}
+        </style>
+        """,
         unsafe_allow_html=True,
     )
 
-    # ---- Sicherheitscheck: laufen wirklich alle Module in der Firestore-Version? Eine alte
-    # SQLite-Datei im Repo speichert nur flüchtig und geht bei jedem Neustart verloren. ----
-    _outdated = [name for name, mod, marker in (
-        ("db.py", db, "_fs"), ("chat.py", chat, "_conv_ref"), ("wishlist.py", wishlist, "_doc_id"),
-        ("offers.py", offers, "_doc_id"), ("notifications.py", notifications, "_counter_ref"),
-        ("trade_watch.py", trade_watch, "_snap_ref"), ("maintenance.py", maintenance, "_ref"),
-    ) if not hasattr(mod, marker)]
-    if _outdated:
-        st.error(
-            "⚠️ Diese Dateien im Repo sind noch die alte SQLite-Version und speichern nur flüchtig "
-            "(Daten gehen beim Neustart verloren): **" + ", ".join(_outdated) + "**. "
-            "Bitte durch die Firestore-Versionen ersetzen."
-        )
-        return
-
-    # ---- Twitch-Login-Gate: ohne Login bzw. bei Bann geht es hier nicht weiter ----
+    # Twitch-Login und bestehende Freigabe-/Bannlogik bleiben der Zugangsschutz.
     if not auth_ui.render_login_gate():
         return
 
-    notifications.init_db()
-    trade_watch.init_db()
-    chat.init_db()
-    wishlist.init_db()
-    offers.init_db()
-    user = st.session_state["auth_user"]
-    db.touch_last_seen(user["id"])
+    user = st.session_state.get("auth_user") or {}
+    if not user:
+        st.error("Deine Twitch-Sitzung konnte nicht geladen werden. Bitte melde dich erneut an.")
+        return
+    try:
+        db.touch_last_seen(user["id"])
+    except Exception:
+        pass
 
-    # ---- Alle 5s im Hintergrund prüfen, ob eine Karte aus dem eigenen Profil verschwunden
-    # ist (= erfolgreich getauscht) -> Nachricht landet automatisch in "🔔 News". Läuft als
-    # Fragment (siehe _background_trade_check()) OHNE die Seite neu zu laden. ----
-    own_url = (user.get("own_profile_url") or "").strip()
-    _background_trade_check(user["id"], own_url)
+    # Vollständige Dropdex-Archivoberfläche statt der alten, reduzierten Streamlit-Navigation.
+    try:
+        from dropdex_streamlit_ui import render_cloud_ui
+        render_cloud_ui(user)
+    except Exception as exc:  # noqa: BLE001
+        st.error("Die Dropdex-Cloud-Oberfläche konnte nicht geladen werden.")
+        if user.get("is_admin"):
+            st.exception(exc)
 
-    name_map = load_name_map()
-
-    # ---- Navigation links (Sidebar), im Stil: Gruppenlabel + Icon-Pills. Läuft als Fragment
-    # (siehe _sidebar_nav_fragment()), damit die Badge-Zahlen alle 5s live mitlaufen. ----
-    with st.sidebar:
-        page = _sidebar_nav_fragment(user)
-
-    # ---- Keine Seltenheiten-Filter-Toolbar mehr: alle Seltenheiten werden immer angezeigt. ----
-    selected_rarities: List[str] = ["SHINY", "LEGENDARY", "EPIC", "RARE", "UNCOMMON", "COMMON"]
-
-    def _safe_render(render_fn, *args) -> None:
-        """Führt eine Tab-Render-Funktion geschützt aus: ein Fehler in EINEM Tab (z.B. weil
-        auf dem Server gerade ein älterer Stand eines Moduls läuft, oder ein transienter
-        Netzwerk-/DB-Fehler) soll nie die komplette App zum Absturz bringen. Admins sehen
-        zusätzlich die technischen Details, damit sich sowas schnell debuggen lässt."""
-        try:
-            render_fn(*args)
-        except Exception as exc:  # noqa: BLE001
-            st.error(
-                "⚠️ Dieser Bereich konnte gerade nicht geladen werden. Bitte lade die Seite "
-                "neu – falls es weiterhin passiert, sag kurz Bescheid."
-            )
-            if user.get("is_admin"):
-                with st.expander("🛠️ Technische Details (nur für Admins sichtbar)"):
-                    st.exception(exc)
-
-    if page == "🗂️ Kartenarchiv":
-        _safe_render(render_card_search_page, user)
-    elif page == "👤 Mein Profil":
-        _safe_render(render_my_profile_page, user)
-    elif page == "🔍 Meine fehlende Karten":
-        _safe_render(render_search_section, name_map, selected_rarities, user)
-    elif page == "🎯 Karte loswerden":
-        _safe_render(render_get_rid_tab, name_map, selected_rarities, user)
-    elif page == "🔄 1:1 Tausch":
-        _safe_render(render_trade_tab, name_map, selected_rarities, user)
-    elif page == "📋 Ich suche":
-        _safe_render(render_wishlist_tab, user)
-    elif page == "🎁 Ich biete":
-        _safe_render(render_offers_tab, user)
-    elif page == "🏆 Bestenliste":
-        _safe_render(render_leaderboard_tab, user)
-    elif page == "💬 Chat":
-        _safe_render(render_chat_tab, user)
-    elif page == "🔔 News":
-        _safe_render(render_news_tab, user)
-    elif page == "🛠️ Admin":
-        _safe_render(render_admin_tab, name_map, user)
-    elif page == "🧡 Supporter":
-        _safe_render(render_supporter_tab, name_map, user)
-
-
-if __name__ == "__main__":
-    main()
