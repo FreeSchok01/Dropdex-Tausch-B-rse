@@ -8390,6 +8390,8 @@ def create_support_ticket(payload: dict[str, Any]) -> tuple[bool, str, dict[str,
         "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "category": category, "severity": severity, "title": title, "message": message,
         "status": "open", "version": APP_VERSION,
+        "twitch_id": clean_text(payload.get("twitch_id"))[:80],
+        "twitch_username": clean_text(payload.get("twitch_username"))[:120],
     }
     try:
         cloud_store.save_support_ticket(ticket)
