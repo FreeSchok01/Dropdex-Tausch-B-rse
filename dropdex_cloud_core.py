@@ -8726,6 +8726,18 @@ def build_html() -> str:
         html = html[:control_start] + html[control_end:]
 
     scraper_controls = r'''
+<div class="panel" id="autoSearchControl" style="border-color:#5b63a0;background:linear-gradient(145deg,#18213b,#111a2a)">
+ <div class="user-state-line">
+  <div><h2 style="margin:0 0 5px">⚡ Automatische Gesamtsuche</h2><p class="section-help" style="margin:0">Ein Schalter aktiviert alle Suchbereiche. Der Katalog wird regelmäßig erneuert; neue User und fällige öffentliche Sammlungen werden fortlaufend geprüft.</p></div>
+  <label style="display:flex;align-items:center;gap:10px;padding:10px 13px;border:1px solid #53609a;border-radius:12px;background:#202a4a;cursor:pointer;white-space:nowrap">
+   <input type="checkbox" id="autoSearchToggle" onchange="toggleAutoSearch()" style="width:22px;height:22px;accent-color:#69d7cc">
+   <b>Automatik einschalten</b>
+  </label>
+ </div>
+ <div id="autoSearchStatus" class="info" style="margin-top:12px">Automatik ist ausgeschaltet. Die Suche startet nur auf deine Anweisung.</div>
+ <div id="autoSearchDetails" class="scraper-worker-details">Status der einzelnen Suchbereiche wird geladen …</div>
+ <div class="community-actions" style="margin-top:10px"><button onclick="refreshAutoSearchStatus()">↻ Automatik-Status prüfen</button><span class="sub">Katalog-Neuprüfung: alle 6 Stunden · User-/Sammlungs-Finder: fortlaufend, mit Duplikatschutz und Drosselung</span></div>
+</div>
 <div class="scraper-intro"><div class="scraper-intro-icon">🧭</div><div><strong>Deine einfache Scraper-Zentrale</strong><p>Du musst keine technischen Einstellungen kennen. Wähle einfach eine Aufgabe aus. Die App stellt die passenden Suchbereiche für dich ein. <b>Es startet weiterhin nichts automatisch</b> – erst nach deinem Klick auf „Ausgewählte Suche starten“.</p></div></div>
 <div class="scraper-quick-panel">
  <div class="scraper-section-title"><span class="scraper-stepno">1</span><h2 style="margin:0">Was möchtest du erledigen?</h2></div>
@@ -8898,12 +8910,66 @@ def build_html() -> str:
     extra_js = r'''
 // Manuelle Suchauswahl – Einstellungen werden gespeichert, aber nie beim Start ausgeführt.
 const SEARCH_CHECKS={regular_decks:'searchRegular',event_decks:'searchEvents',streamer_profiles:'searchStreamers',user_finder:'searchUserFinder',user_source_stats:'searchUserStats',user_source_leaderboard:'searchUserLeaderboard',user_source_home:'searchUserHome',user_profile_crawl:'searchProfileCrawl',user_collections:'searchCollections'};
-function readSearchSelection(){const out={};for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);out[key]=!!(el&&el.checked);}return out;}
-function updateSearchSelectionSummary(changedKey){const s=readSearchSelection();if((changedKey&&changedKey.startsWith('user_source_'))||changedKey==='user_profile_crawl'){const p=$('searchUserFinder');if(p)p.checked=true;}const userEnabled=!!$('searchUserFinder')?.checked;for(const id of ['searchUserStats','searchUserLeaderboard','searchUserHome','searchProfileCrawl']){const el=$(id);if(el)el.disabled=!userEnabled;}const groups=[!!(s.regular_decks||s.event_decks||s.streamer_profiles),userEnabled&&!!(s.user_source_stats||s.user_source_leaderboard||s.user_source_home||s.user_profile_crawl),!!s.user_collections];const count=groups.filter(Boolean).length;const names=[];if(groups[0])names.push('Decks & Karten');if(groups[1])names.push('neue User');if(groups[2])names.push('Sammlungen');const el=$('searchSelectionCount');if(el)el.textContent=count+' von 3 Bereichen ausgewählt'+(names.length?' · '+names.join(', '):'');const preview=$('searchSelectionPreview');if(preview){if(!count)preview.textContent='Noch nichts ausgewählt. Es wird nichts gestartet, bis du eine Aufgabe auswählst und auf „Ausgewählte Suche starten“ klickst.';else{const parts=[];if(groups[0])parts.push('Der öffentliche Deck- und Eventkatalog wird aktualisiert.');if(groups[1])parts.push('Neue Profile werden aus den aktivierten User-Quellen gesucht.');if(groups[2])parts.push('Die gespeicherten Profile werden auf ihre öffentlichen Sammlungen geprüft.');preview.textContent=parts.join(' ')+' Nicht ausgewählte Bereiche bleiben aus.';}}}
-function selectSearchPreset(mode){const presets={catalog:['regular_decks','event_decks','streamer_profiles'],users:['user_finder','user_source_stats','user_source_leaderboard','user_source_home','user_profile_crawl'],collections:['user_collections'],all:['regular_decks','event_decks','streamer_profiles','user_finder','user_source_stats','user_source_leaderboard','user_source_home','user_profile_crawl','user_collections'],none:[]};const keys=new Set(presets[mode]||[]);for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=keys.has(key);}updateSearchSelectionSummary();showSearchSelectionStatus(mode==='none'?'Alle Suchbereiche ausgeschaltet. Es wird nichts gestartet.':(mode==='all'?'Kompletter Community-Abgleich vorbereitet. Starte ihn erst mit dem Startknopf.':'Auswahl vorbereitet. Du kannst sie unten bei Bedarf genauer anpassen.'));}
+function readSearchSelection(){const out={};for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);out[key]=!!(el&&el.checked);}out.auto_search_enabled=!!$('autoSearchToggle')?.checked;return out;}
+function updateSearchSelectionSummary(changedKey){const s=readSearchSelection();if((changedKey&&changedKey.startsWith('user_source_'))||changedKey==='user_profile_crawl'){const p=$('searchUserFinder');if(p)p.checked=true;}const userEnabled=!!$('searchUserFinder')?.checked;const autoLocked=!!$('autoSearchToggle')?.checked;for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.disabled=autoLocked||((key.startsWith('user_source_')||key==='user_profile_crawl')&&!userEnabled);}const groups=[!!(s.regular_decks||s.event_decks||s.streamer_profiles),userEnabled&&!!(s.user_source_stats||s.user_source_leaderboard||s.user_source_home||s.user_profile_crawl),!!s.user_collections];const count=groups.filter(Boolean).length;const names=[];if(groups[0])names.push('Decks & Karten');if(groups[1])names.push('neue User');if(groups[2])names.push('Sammlungen');const el=$('searchSelectionCount');if(el)el.textContent=count+' von 3 Bereichen ausgewählt'+(names.length?' · '+names.join(', '):'');const preview=$('searchSelectionPreview');if(preview){if(!count)preview.textContent='Noch nichts ausgewählt. Es wird nichts gestartet, bis du eine Aufgabe auswählst und auf „Ausgewählte Suche starten“ klickst.';else{const parts=[];if(groups[0])parts.push('Der öffentliche Deck- und Eventkatalog wird aktualisiert.');if(groups[1])parts.push('Neue Profile werden aus den aktivierten User-Quellen gesucht.');if(groups[2])parts.push('Die gespeicherten Profile werden auf ihre öffentlichen Sammlungen geprüft.');preview.textContent=parts.join(' ')+' Nicht ausgewählte Bereiche bleiben aus.';}}}
+function selectSearchPreset(mode){if($('autoSearchToggle')?.checked){showSearchSelectionStatus('Die Automatik ist aktiv. Alle Suchbereiche bleiben eingeschaltet.');return;}const presets={catalog:['regular_decks','event_decks','streamer_profiles'],users:['user_finder','user_source_stats','user_source_leaderboard','user_source_home','user_profile_crawl'],collections:['user_collections'],all:['regular_decks','event_decks','streamer_profiles','user_finder','user_source_stats','user_source_leaderboard','user_source_home','user_profile_crawl','user_collections'],none:[]};const keys=new Set(presets[mode]||[]);for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=keys.has(key);}updateSearchSelectionSummary();showSearchSelectionStatus(mode==='none'?'Alle Suchbereiche ausgeschaltet. Es wird nichts gestartet.':(mode==='all'?'Kompletter Community-Abgleich vorbereitet. Starte ihn erst mit dem Startknopf.':'Auswahl vorbereitet. Du kannst sie unten bei Bedarf genauer anpassen.'));}
 function showSearchSelectionStatus(text,ok=true){const el=$('searchSelectionStatus');if(el){el.textContent=text;el.style.color=ok?'var(--muted)':'#f4c578';}}
-async function loadSearchSelection(){try{const d=await api('/api/search/settings');const settings=d.settings||{};for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=!!settings[key];}updateSearchSelectionSummary();showSearchSelectionStatus('Gespeicherte Auswahl geladen. Beim App-Start wird nichts automatisch gesucht.');}catch(e){showSearchSelectionStatus('Suchauswahl konnte nicht geladen werden: '+e.message,false);}}
+async function loadSearchSelection(){try{const d=await api('/api/search/settings');const settings=d.settings||{};for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=!!settings[key];}const auto=$('autoSearchToggle');if(auto)auto.checked=!!settings.auto_search_enabled;updateSearchSelectionSummary();showSearchSelectionStatus(auto&&auto.checked?'Automatische Gesamtsuche ist eingeschaltet.':'Gespeicherte Auswahl geladen. Es startet keine automatische Suche.');await refreshAutoSearchStatus();}catch(e){showSearchSelectionStatus('Suchauswahl konnte nicht geladen werden: '+e.message,false);}}
 async function saveSearchSelection(){try{const settings=readSearchSelection();const d=await postJson('/api/search/settings',{settings});showSearchSelectionStatus(d.message||'Suchauswahl gespeichert.');return settings;}catch(e){showSearchSelectionStatus('Speichern fehlgeschlagen: '+e.message,false);throw e;}}
+
+async function refreshAutoSearchStatus(){
+ const status=$('autoSearchStatus'),details=$('autoSearchDetails'),toggle=$('autoSearchToggle');
+ try{
+  const d=await api('/api/admin/auto-search');
+  if(toggle&&document.activeElement!==toggle)toggle.checked=!!d.enabled;
+  updateSearchSelectionSummary();
+  if(status){
+   status.textContent=d.enabled?'🟢 Automatik aktiv – alle Suchbereiche sind freigeschaltet.':'⚪ Automatik ausgeschaltet – keine automatischen neuen Läufe.';
+   status.style.color=d.enabled?'#8ce8ce':'var(--muted)';
+  }
+  if(details){
+   const lines=[];
+   lines.push('Katalog: '+(d.catalog_running?'läuft · '+(d.catalog_message||d.catalog_status):'bereit · '+(d.catalog_status||'wartet')));
+   lines.push('User-Finder: '+(d.user_running?'läuft':'wartet')+' · '+fmt(d.user_count||0)+' Profile');
+   lines.push('Sammlungen: '+(d.collections_running?'läuft':'wartet')+' · '+fmt(d.collection_queue||0)+' Aufgaben in der Warteschlange');
+   lines.push('Abrufmanager: '+(d.paused?'pausiert':fmt(d.active_requests||0)+' aktiv')+' · '+fmt(d.queued_requests||0)+' vorgemerkt');
+   lines.push('Playwright: '+(d.playwright_available?'installiert':'fehlt in der Cloud-Umgebung'));
+   if(d.catalog_error)lines.push('Katalogfehler: '+d.catalog_error);
+   if(d.user_error)lines.push('User-Fehler: '+d.user_error);
+   if(d.collection_error)lines.push('Sammlungsfehler: '+d.collection_error);
+   details.textContent=lines.join('  |  ');
+  }
+  return d;
+ }catch(e){
+  if(status)status.textContent='Automatik-Status konnte nicht geladen werden: '+e.message;
+  if(details)details.textContent='Bitte Admin-Verbindung und Cloud-API prüfen.';
+  throw e;
+ }
+}
+async function toggleAutoSearch(){
+ const toggle=$('autoSearchToggle');if(!toggle||toggle.disabled)return;
+ const enabled=!!toggle.checked;toggle.disabled=true;
+ if(enabled){for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=true;}}
+ updateSearchSelectionSummary();
+ try{
+  const d=await api('/api/admin/auto-search',{method:'POST',body:JSON.stringify({enabled})});
+  if(d.settings){for(const [key,id] of Object.entries(SEARCH_CHECKS)){const el=$(id);if(el)el.checked=!!d.settings[key];}}
+  toggle.checked=!!d.enabled;
+  updateSearchSelectionSummary();
+  showSearchSelectionStatus(d.message|| (enabled?'Automatische Gesamtsuche aktiviert.':'Automatische Gesamtsuche ausgeschaltet.'));
+  await refreshAutoSearchStatus();
+ }catch(e){
+  toggle.checked=!enabled;
+  updateSearchSelectionSummary();
+  showSearchSelectionStatus('Automatik konnte nicht geändert werden: '+e.message,false);
+  await refreshAutoSearchStatus().catch(()=>{});
+ }finally{toggle.disabled=false;}
+}
+window.setInterval(function(){
+ const view=$('adminMonitorView');
+ if(view&&!view.classList.contains('hidden'))refreshAutoSearchStatus().catch(()=>{});
+},30000);
+
 let searchStartInFlight=false;
 async function startSelectedSearches(){
  if(searchStartInFlight)return;searchStartInFlight=true;
