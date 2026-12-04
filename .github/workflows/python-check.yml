@@ -31,6 +31,15 @@ jobs:
           import dropdex_cloud_core as core
           from dropdex_streamlit_ui import _build_html, _dispatch_api
 
+          import asyncio
+          assert core.async_playwright is not None, "Playwright was not installed from requirements.txt"
+          async def playwright_request_smoke():
+              async with core.async_playwright() as playwright:
+                  request = await playwright.request.new_context()
+                  await request.dispose()
+          asyncio.run(playwright_request_smoke())
+          assert core.normalize_search_settings({"auto_search_enabled": True})["auto_search_enabled"] is True, "Automatic search setting is not normalized"
+
           test_user = {
               "id": 7, "twitch_id": "ci-test", "twitch_username": "CI",
               "profile_image_url": "", "is_admin": True, "is_supporter": False,
@@ -105,7 +114,7 @@ jobs:
           finally:
               core.filtered_cards, core.get_user_page, core.get_new_user_rows = original_cards, original_users, original_new_users
           import pathlib, re, subprocess
-          inline_scripts = re.findall(r"<script\\b[^>]*>(.*?)</script>", rendered, re.IGNORECASE | re.DOTALL)
+          inline_scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", rendered, re.IGNORECASE | re.DOTALL)
           for script_index, script_text in enumerate(inline_scripts):
               if not script_text.strip():
                   continue
