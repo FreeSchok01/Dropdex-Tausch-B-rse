@@ -8442,6 +8442,9 @@ def support_ticket_list() -> dict[str, Any]:
     rows.reverse()
     return {"items": rows, "total": len(rows)}
 
+# Keep the original archive/cards UI as the base for the extended community interface.
+_build_html_v44 = build_html
+
 def build_html() -> str:
     html = _build_html_v44()
     nav_html = r'''<nav class="nav">
