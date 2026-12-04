@@ -113,7 +113,6 @@ def _render_center_login() -> None:
     Wichtig, falls die Sidebar auf dem Gerät/Browser des Nutzers zugeklappt
     oder der Öffnen-Button gerade nicht sichtbar ist - dann kommt man trotzdem
     ohne die Sidebar zum Login."""
-    login_url = twitch_auth.get_login_url()
     st.markdown("<div style='height: 10vh;'></div>", unsafe_allow_html=True)
     col_l, col_mid, col_r = st.columns([1, 1.4, 1])
     with col_mid:
@@ -127,12 +126,20 @@ def _render_center_login() -> None:
             "Melde dich mit Twitch an, um die Tauschbörse zu nutzen.</p>",
             unsafe_allow_html=True,
         )
-        st.link_button(
-            "🟣 Mit Twitch anmelden",
-            login_url,
-            type="primary",
-            use_container_width=True,
-        )
+        if twitch_auth.is_configured():
+            login_url = twitch_auth.get_login_url()
+            st.link_button(
+                "🟣 Mit Twitch anmelden",
+                login_url,
+                type="primary",
+                use_container_width=True,
+            )
+        else:
+            st.error(
+                "Der Twitch-Login ist noch nicht konfiguriert. "
+                "Hinterlege TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET und "
+                "TWITCH_REDIRECT_URI in den Streamlit-Secrets."
+            )
 
 
 def render_login_gate() -> bool:
@@ -199,9 +206,12 @@ def render_login_gate() -> bool:
                 st.query_params.clear()
                 st.rerun()
         else:
-            login_url = twitch_auth.get_login_url()
-            st.link_button("🟣 Mit Twitch anmelden", login_url, type="primary", use_container_width=True)
-            st.caption("Login erforderlich, um die Tauschbörse zu nutzen.")
+            if twitch_auth.is_configured():
+                login_url = twitch_auth.get_login_url()
+                st.link_button("🟣 Mit Twitch anmelden", login_url, type="primary", use_container_width=True)
+                st.caption("Login erforderlich, um die Tauschbörse zu nutzen.")
+            else:
+                st.warning("Twitch-Login ist noch nicht konfiguriert. Bitte Admin informieren.")
         st.markdown('<hr class="side-divider">', unsafe_allow_html=True)
 
     if not user:
