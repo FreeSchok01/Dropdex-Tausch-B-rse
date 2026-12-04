@@ -301,7 +301,7 @@ def load_all_user_collections() -> dict[str, dict[str, Any]]:
 _COMMUNITY_KEYS = (
     "wishlists", "watchlist", "watchlist_changes", "offers", "saved_offers",
     "trade_plans", "user_admin", "collection_history", "alerts", "alert_events",
-    "trade_history", "partner_profiles", "settings",
+    "trade_history", "partner_profiles", "settings", "settings_by_user",
 )
 
 
