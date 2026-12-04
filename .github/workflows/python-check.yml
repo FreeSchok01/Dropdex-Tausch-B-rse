@@ -28,12 +28,26 @@ jobs:
           import dropdex_archive
           import dropdex_cloud_store
           import dropdex_cloud_core
-          from dropdex_streamlit_ui import _build_html
+          from dropdex_streamlit_ui import _build_html, _dispatch_api
 
-          rendered = _build_html({"twitch_id": "ci-test", "twitch_username": "CI"})
+          test_user = {
+              "id": 7, "twitch_id": "ci-test", "twitch_username": "CI",
+              "profile_image_url": "", "is_admin": True, "is_supporter": False,
+              "is_approved": True, "is_banned": False,
+          }
+          rendered = _build_html(test_user)
           assert "async function api(url, opts={})" in rendered, "Original API was not bridged"
           assert "dropdex-api-responses" in rendered, "Streamlit API response bridge missing"
+          assert "const d=await api('/api/auth/status')" in rendered, "Embedded auth gate bypasses the Cloud API bridge"
+          assert "fetch('/api/auth/status'" not in rendered, "Unbridged auth status fetch remains"
           assert 'id="cardsView"' in rendered, "Original Kartenarchiv view missing"
           assert 'id="usersView"' in rendered, "Original User-Scraper view missing"
-          print("Dropdex original Streamlit Cloud UI render OK")
+
+          auth = _dispatch_api({"url": "/api/auth/status", "method": "GET"}, test_user)
+          assert auth["ok"], "Embedded auth status API failed"
+          assert auth["data"]["database_ready"] is True, "Embedded auth database status missing"
+          assert auth["data"]["oauth_configured"] is True, "Embedded auth OAuth status missing"
+          assert auth["data"]["authenticated"] is True, "Embedded auth user is not authenticated"
+          assert auth["data"]["user"]["twitch_username"] == "CI", "Embedded auth user details missing"
+          print("Dropdex Cloud UI, API bridge and embedded auth gate OK")
           PY
