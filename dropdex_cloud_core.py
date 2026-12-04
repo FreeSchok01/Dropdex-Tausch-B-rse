@@ -13,6 +13,7 @@ Dieser Kern wird von Streamlit ausgeführt. Dauerhafte Daten liegen in Firestore
 from __future__ import annotations
 
 import copy
+import contextvars
 import asyncio
 import csv
 import random
@@ -3599,14 +3600,30 @@ def trade_duplicate_summary(record: dict[str, Any]) -> dict[str, Any]:
         )),
     }
 
+_CURRENT_CLOUD_ACCOUNT = contextvars.ContextVar("dropdex_cloud_account", default="")
+
+
+def set_current_cloud_account(account_id: str):
+    """Sets the authenticated Twitch account for the current API request only."""
+    return _CURRENT_CLOUD_ACCOUNT.set(clean_text(account_id))
+
+
+def reset_current_cloud_account(token) -> None:
+    try:
+        _CURRENT_CLOUD_ACCOUNT.reset(token)
+    except Exception:
+        pass
+
+
 def get_community_settings() -> dict[str, Any]:
-    """Liefert das einmalig hinterlegte eigene Dropdex-Profil."""
+    """Returns the current Twitch account's own Dropdex profile setting."""
+    account_id = _CURRENT_CLOUD_ACCOUNT.get()
     with COMMUNITY_LOCK:
-        settings = dict(COMMUNITY_DATA.get("settings", {}))
+        by_user = COMMUNITY_DATA.get("settings_by_user", {})
+        settings = dict(by_user.get(account_id, {}) if account_id else COMMUNITY_DATA.get("settings", {}))
     uid = clean_text(settings.get("my_profile_uid"))
     users = _known_user_map()
     if uid and uid not in users:
-        # Profile können aus der Sammlung bekannt sein, obwohl der User-CSV-Eintrag fehlt.
         record = get_user_collection_record(uid)
         if record:
             users[uid] = clean_text(record.get("username")) or uid
@@ -3618,24 +3635,27 @@ def get_community_settings() -> dict[str, Any]:
         "is_configured": bool(uid),
     }
 
-
 def set_my_profile(uid: str) -> tuple[bool, str, dict[str, Any]]:
-    """Speichert das eigene Profil als Standard für Tausch-Finder und Community-Funktionen."""
+    """Stores the current account's own Dropdex profile separately from other users."""
     uid = clean_text(uid)
     if not uid or not _valid_uid(uid):
         return False, "Bitte wähle ein gültiges Dropdex-Profil aus.", get_community_settings()
     users = _known_user_map()
     record = get_user_collection_record(uid)
     if uid not in users and not record:
-        return False, "Dieses Profil ist noch nicht im lokalen User-Archiv. Bitte zuerst den User erfassen.", get_community_settings()
+        return False, "Dieses Profil ist noch nicht im öffentlichen User-Archiv. Bitte zuerst erfassen.", get_community_settings()
     username = users.get(uid) or clean_text((record or {}).get("username")) or uid
+    account_id = _CURRENT_CLOUD_ACCOUNT.get()
     with COMMUNITY_LOCK:
-        settings = COMMUNITY_DATA.setdefault("settings", {})
+        if account_id:
+            by_user = COMMUNITY_DATA.setdefault("settings_by_user", {})
+            settings = by_user.setdefault(account_id, {})
+        else:
+            settings = COMMUNITY_DATA.setdefault("settings", {})
         settings["my_profile_uid"] = uid
         settings["my_profile_username"] = username
     save_community_data()
     return True, f"Dein Dropdex-Profil wurde auf {username} gesetzt.", get_community_settings()
-
 
 def get_trade_profiles() -> dict[str, Any]:
     """Gibt alle bekannten Profile samt Sammlungsstatus für die zwei Auswahlfelder zurück."""
@@ -3669,7 +3689,7 @@ def get_trade_profiles() -> dict[str, Any]:
             "unknown_card_slots": safe_int(metrics.get("unknown_slots")),
             "duplicate_card_slots": safe_int(duplicate_metrics.get("duplicate_card_slots")),
             "duplicate_copies": safe_int(duplicate_metrics.get("duplicate_copies")),
-            "is_my_profile": uid == clean_text(COMMUNITY_DATA.get("settings", {}).get("my_profile_uid")),
+            "is_my_profile": uid == clean_text(get_community_settings().get("my_profile_uid")),
         })
     items.sort(key=lambda item: (item["username"].casefold(), item["uid"]))
     return {"items": items, "total": len(items)}
@@ -6809,7 +6829,7 @@ def community_offers(search: str = "", rarity: str = "", only_missing: bool = Fa
     with COMMUNITY_LOCK:
         offers = copy.deepcopy(COMMUNITY_DATA["offers"])
         wishlists = {uid: set(keys) for uid, keys in COMMUNITY_DATA["wishlists"].items()}
-        my_uid = clean_text(COMMUNITY_DATA.get("settings", {}).get("my_profile_uid"))
+        my_uid = clean_text(get_community_settings().get("my_profile_uid"))
         saved_ids = set(clean_text(x) for x in COMMUNITY_DATA.get("saved_offers", []) if clean_text(x))
         plans = copy.deepcopy(COMMUNITY_DATA.get("trade_plans", []))
     active_plans = _active_trade_plans(plans)
