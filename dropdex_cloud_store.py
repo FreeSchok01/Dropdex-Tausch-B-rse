@@ -228,21 +228,24 @@ def load_scraped_users() -> dict[str, str]:
 
 
 def save_scraped_users(users: dict[str, str]) -> None:
+    """Upsert only changed public profiles; the directory is append/update-only."""
     fs = _client()
     col = fs.collection("dropdex_scraped_users")
-    existing = {snap.id for snap in col.stream()}
+    existing: dict[str, str] = {}
+    for snap in col.stream():
+        data = snap.to_dict() or {}
+        uid = str(data.get("uid") or "")
+        if uid:
+            existing[uid] = str(data.get("username") or "")
     batch = fs.batch()
     pending = 0
     for uid, username in users.items():
-        ref = col.document(_doc_id(str(uid)))
-        batch.set(ref, {"uid": str(uid), "username": str(username), "updated_at": _now()})
-        pending += 1
-        if pending >= 400:
-            batch.commit()
-            batch = fs.batch()
-            pending = 0
-    for doc_id in existing - {_doc_id(str(uid)) for uid in users}:
-        batch.delete(col.document(doc_id))
+        sid = str(uid)
+        name = str(username or "Unbekannt")
+        if existing.get(sid) == name:
+            continue
+        ref = col.document(_doc_id(sid))
+        batch.set(ref, {"uid": sid, "username": name, "updated_at": _now()}, merge=True)
         pending += 1
         if pending >= 400:
             batch.commit()
