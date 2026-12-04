@@ -496,47 +496,47 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
             return {"ok": True, "data": {"queued": queued, "message": message, "state": core.collection_scraper_status()}}
         if path == "/api/community/settings/profile":
             selected_uid = core.clean_text(body.get("uid"))
-            own_uid = _current_profile_uid(user)
-            if not is_admin and (not own_uid or selected_uid != own_uid):
-                return {"ok": False, "error": "Du kannst nur dein eigenes Dropdex-Profil hinterlegen."}
+            # Das gewählte Profil wird getrennt pro Twitch-Konto gespeichert.
+            # Die UID ist öffentlich; dadurch kann jeder Nutzer sein Profil wählen,
+            # ohne die Zuordnung eines anderen Twitch-Kontos zu verändern.
             return _tuple_result(core.set_my_profile(selected_uid), include_third=True, third_name="settings")
         if path == "/api/community/wishlist/add":
-            own_uid = _current_profile_uid(user)
             selected_uid = core.clean_text(body.get("uid"))
+            own_uid = core.clean_text(core.get_community_settings().get("my_profile_uid"))
             if not is_admin and (not own_uid or selected_uid != own_uid):
-                return {"ok": False, "error": "Diese Aktion ist nur für dein eigenes Dropdex-Profil erlaubt."}
+                return {"ok": False, "error": "Wähle zuerst dein eigenes Dropdex-Profil aus. Aktionen sind nur für dieses Profil erlaubt."}
             return _tuple_result(core.wishlist_add(core.clean_text(body.get("uid")), core.clean_text(body.get("card_key"))))
         if path == "/api/community/wishlist/remove":
-            own_uid = _current_profile_uid(user)
             selected_uid = core.clean_text(body.get("uid"))
+            own_uid = core.clean_text(core.get_community_settings().get("my_profile_uid"))
             if not is_admin and (not own_uid or selected_uid != own_uid):
-                return {"ok": False, "error": "Diese Aktion ist nur für dein eigenes Dropdex-Profil erlaubt."}
+                return {"ok": False, "error": "Wähle zuerst dein eigenes Dropdex-Profil aus. Aktionen sind nur für dieses Profil erlaubt."}
             return _tuple_result(core.wishlist_remove(core.clean_text(body.get("uid")), core.clean_text(body.get("card_key"))))
         if path == "/api/community/watchlist/add":
             return _tuple_result(core.watchlist_change(core.clean_text(body.get("uid")), True))
         if path == "/api/community/watchlist/remove":
             return _tuple_result(core.watchlist_change(core.clean_text(body.get("uid")), False))
         if path == "/api/community/offers/create":
-            own_uid = _current_profile_uid(user)
             selected_uid = core.clean_text(body.get("uid"))
+            own_uid = core.clean_text(core.get_community_settings().get("my_profile_uid"))
             if not is_admin and (not own_uid or selected_uid != own_uid):
-                return {"ok": False, "error": "Diese Aktion ist nur für dein eigenes Dropdex-Profil erlaubt."}
+                return {"ok": False, "error": "Wähle zuerst dein eigenes Dropdex-Profil aus. Aktionen sind nur für dieses Profil erlaubt."}
             selected_uid = core.clean_text(body.get("uid"))
             own_uid = _current_profile_uid(user)
             if not is_admin and own_uid and selected_uid != own_uid:
                 return {"ok": False, "error": "Du kannst nur Karten aus deiner eigenen Sammlung anbieten."}
             return _tuple_result(core.create_marketplace_offer(selected_uid, core.clean_text(body.get("card_key")), core.safe_int(body.get("quantity"), 1), core.clean_text(body.get("note"))))
         if path == "/api/community/offers/cancel":
-            own_uid = _current_profile_uid(user)
             selected_uid = core.clean_text(body.get("uid"))
+            own_uid = core.clean_text(core.get_community_settings().get("my_profile_uid"))
             if not is_admin and (not own_uid or selected_uid != own_uid):
-                return {"ok": False, "error": "Diese Aktion ist nur für dein eigenes Dropdex-Profil erlaubt."}
+                return {"ok": False, "error": "Wähle zuerst dein eigenes Dropdex-Profil aus. Aktionen sind nur für dieses Profil erlaubt."}
             return _tuple_result(core.cancel_marketplace_offer(core.clean_text(body.get("uid")), core.clean_text(body.get("offer_id"))))
         if path == "/api/community/offers/save":
-            own_uid = _current_profile_uid(user)
             selected_uid = core.clean_text(body.get("uid"))
+            own_uid = core.clean_text(core.get_community_settings().get("my_profile_uid"))
             if not is_admin and (not own_uid or selected_uid != own_uid):
-                return {"ok": False, "error": "Diese Aktion ist nur für dein eigenes Dropdex-Profil erlaubt."}
+                return {"ok": False, "error": "Wähle zuerst dein eigenes Dropdex-Profil aus. Aktionen sind nur für dieses Profil erlaubt."}
             return _tuple_result(core.save_marketplace_offer(core.clean_text(body.get("uid")), core.clean_text(body.get("offer_id")), bool(body.get("saved", True))))
         if path == "/api/community/trade-plans/create":
             return _tuple_result(core.create_marketplace_trade_plan(core.clean_text(body.get("offer_id")), core.clean_text(body.get("give_card_key"))), include_third=True, third_name="plan")
@@ -545,10 +545,10 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
         if path == "/api/community/partners/update":
             return _tuple_result(core.update_partner_profile(core.clean_text(body.get("partner_uid")), core.clean_text(body.get("trust_label") or "unknown"), core.clean_text(body.get("note"))))
         if path == "/api/community/alerts/create":
-            own_uid = _current_profile_uid(user)
             selected_uid = core.clean_text(body.get("uid"))
+            own_uid = core.clean_text(core.get_community_settings().get("my_profile_uid"))
             if not is_admin and (not own_uid or selected_uid != own_uid):
-                return {"ok": False, "error": "Diese Aktion ist nur für dein eigenes Dropdex-Profil erlaubt."}
+                return {"ok": False, "error": "Wähle zuerst dein eigenes Dropdex-Profil aus. Aktionen sind nur für dieses Profil erlaubt."}
             return _tuple_result(core.create_collection_alert(core.clean_text(body.get("uid")), core.clean_text(body.get("card_key"))), include_third=True, third_name="rule")
         if path == "/api/community/alerts/delete":
             return _tuple_result(core.delete_collection_alert(core.clean_text(body.get("alert_id"))))
