@@ -1,29 +1,38 @@
-# Dropdex – Online-Tauschbörse
+# Dropdex Kartenarchiv – Streamlit Cloud
 
-Dropdex läuft als **Streamlit-Webanwendung**. Die beiden Einstiegspfade `app.py` und `dropdex_tausch_matcher_app.py` starten dieselbe Online-Anwendung, damit die bestehende Streamlit-Cloud-Konfiguration mit beiden Dateinamen funktioniert.
+Die Online-Anwendung verwendet die **Originaloberfläche des Dropdex-Kartenarchivs** aus der Desktop-Fassung. Sie läuft in Streamlit Community Cloud; es wird keine Windows-Desktop-App und kein lokaler HTTP-Server gestartet.
 
 ## Online-Betrieb
 
-Die Streamlit Community Cloud verwendet dieses GitHub-Repository als Quelle. `app.py` ist nur der Start-Launcher; die eigentliche Online-Anwendung liegt in `dropdex_tausch_matcher_app.py`. Änderungen an den Dateien und an `requirements.txt` werden von Streamlit erkannt; bei geänderten Abhängigkeiten wird die App neu gebaut.
+Die bestehende Adresse bleibt erhalten:
 
-**Streamlit-Adresse:**
+https://dropdex-tausch-b-rse-mnxhl4aekwsmstyejkba3n.streamlit.app/
 
-`https://dropdex-tausch-b-rse-mnxhl4aekwsmstyejkba3n.streamlit.app/`
+`app.py` startet `dropdex_tausch_matcher_app.py`. Diese bindet die Twitch-Anmeldung ein und zeigt die originale dunkle Dropdex-Weboberfläche über `dropdex_streamlit_ui.py` an. Die API-Aufrufe der Oberfläche werden serverseitig verarbeitet.
 
-## Enthaltene Funktionen
+## Originaloberfläche und Bereiche
 
-- Twitch-Anmeldung und dauerhafte Sitzung
-- Bestehende Firestore-Konten, Rollen und Freigaben
-- Admin- und Supporter-Bereiche mit getrennter Rechteverwaltung
-- Eigenes Dropdex-Profil und Sammlungsfortschritt
-- Karten-/Deck-Parser für Dropdex-Profile
-- Globaler öffentlicher Kartenkatalog mit Kartenbildern, Namenssuche und Filtern nach fehlenden Karten / eigenem Bestand / Dubletten
-- Firestore-Speicherung der Katalogkarten, damit der Bestand Server-Neustarts übersteht
-- Fehlende Karten, Duplikate und 1:1-Tauschvergleich
-- Öffentliche Wunschlisten und Angebotsboard
-- Chat zwischen registrierten Nutzern
-- Benachrichtigungen und automatische Tauschbeobachtung
-- Bestenliste und Profilverwaltung
+Die Online-Oberfläche übernimmt die Navigation und die Ansichten aus dem Kartenarchiv, unter anderem:
+
+- Kartenarchiv: Suche, Kartenbilder, Seltenheiten und Deck-Zuordnungen
+- Decks und Streamer, neue Karten
+- Alle User, User-Finder und Sammlungs-Scraper
+- Profil-Sammlungen mit vorhandenen, fehlenden und doppelten Karten
+- Tausch-Finder, Gruppenvergleiche und Tauschketten
+- Wunschlisten, Marktplatz, Angebote und Tauschpläne
+- Watchlist, Sammlungsverlauf, Nachfrage-Radar und Alarme
+- Admin: Nutzerverwaltung, Scraper-Steuerung, Datenprüfung, Monitoring und Backups
+- Support und Diagnose
+
+## Dauerhafte Cloud-Daten
+
+Die Community- und Katalogdaten werden in Firestore gespeichert. Das gilt für Karten, Decks, öffentliche Profile, Sammlungen, Wunschlisten, Angebote, Tauschpläne, Verlauf, Alarme, Supporttickets und Backups.
+
+`/tmp` wird nur für temporäre Laufzeitdaten wie den lokalen Suchindex und Scraper-Warteschlangen verwendet. Diese temporären Dateien sind nicht die Datenquelle und können bei einem Neustart neu erstellt werden.
+
+## Cloud-spezifische Einschränkung
+
+Die optionale Desktop-Browser-Bridge aus der Windows-Version greift auf `127.0.0.1` des lokalen Rechners zu. Ein Streamlit-Cloud-Server kann diesen lokalen Port des Nutzers nicht erreichen. Diese Loopback-Erweiterung wird daher in der Cloud-Oberfläche nicht verwendet. Stattdessen werden die öffentlichen Dropdex-Seiten über die Cloud-Scraper verarbeitet. Die Cloud-App kann keine private lokale Browser-Sitzung des Nutzers übernehmen.
 
 ## Streamlit-Cloud-Secrets
 
@@ -39,13 +48,13 @@ TWITCH_REDIRECT_URI = "https://dropdex-tausch-b-rse-mnxhl4aekwsmstyejkba3n.strea
 
 Der Firebase-Service-Account kann wie bisher als `firebase_json` (vollständiges JSON als String) oder als `[firebase]`-Block in den Secrets hinterlegt werden. Eine nicht geheime Strukturvorlage liegt unter `.streamlit/secrets.toml.example`.
 
-**Twitch Developer Console:** Die OAuth Redirect URL muss exakt mit dem Wert von `TWITCH_REDIRECT_URI` übereinstimmen. Verwende die Streamlit-Adresse ohne zusätzlichen Pfad.
+**Twitch Developer Console:** Die OAuth Redirect URL muss exakt mit `TWITCH_REDIRECT_URI` übereinstimmen. Verwende die Streamlit-Adresse ohne zusätzlichen Pfad.
 
-## Lokaler Test
+## Lokaler Entwicklungstest
 
 ```powershell
 py -m pip install -r requirements.txt
 py -m streamlit run app.py
 ```
 
-Die Anwendung benötigt keine Windows-Desktop-Oberfläche und startet keinen separaten lokalen Webserver. Konten, Wunschlisten, Angebote, Chat und Benachrichtigungen werden über Firestore geteilt, sodass angemeldete Nutzer dieselben Online-Daten sehen.
+Die Anwendung benötigt keine Windows-Desktop-Oberfläche und startet keinen separaten HTTP-Server. Dauerhafte Cloud-Daten benötigen die vorhandenen Twitch- und Firebase-Secrets.
