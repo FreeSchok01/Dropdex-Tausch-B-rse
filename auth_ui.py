@@ -109,11 +109,104 @@ def _restore_session_from_url() -> None:
 
 
 def _render_center_login() -> None:
-    """Login-Button mittig im Hauptbereich (zusätzlich zur Sidebar).
-    Wichtig, falls die Sidebar auf dem Gerät/Browser des Nutzers zugeklappt
-    oder der Öffnen-Button gerade nicht sichtbar ist - dann kommt man trotzdem
-    ohne die Sidebar zum Login."""
-    st.markdown("<div style='height: 10vh;'></div>", unsafe_allow_html=True)
+    """Epischer Dropdex-Einstieg mit verzögert eingeblendetem echtem Twitch-Login."""
+    st.markdown(
+        r"""
+        <style>
+        @keyframes ddxIntroFade {
+            0%, 72% { opacity: 1; visibility: visible; }
+            100% { opacity: 0; visibility: hidden; }
+        }
+        @keyframes ddxLogoRise {
+            0% { opacity: 0; transform: translateY(28px) scale(.82) rotateX(22deg); filter: blur(12px); }
+            65% { opacity: 1; transform: translateY(-4px) scale(1.035) rotateX(0); filter: blur(0); }
+            100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+        }
+        @keyframes ddxOrbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes ddxPulse { 0%,100% { transform: scale(.92); opacity: .48; } 50% { transform: scale(1.12); opacity: .9; } }
+        @keyframes ddxShimmer { 0% { background-position: -220% 0; } 100% { background-position: 220% 0; } }
+        @keyframes ddxLoginReveal {
+            0% { opacity: 0; transform: translateY(24px) scale(.94); filter: blur(8px); }
+            75% { opacity: 1; transform: translateY(-3px) scale(1.025); filter: blur(0); }
+            100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+        }
+        .ddx-intro {
+            position: fixed; inset: 0; z-index: 999999; overflow: hidden;
+            display: grid; place-items: center; text-align: center;
+            background:
+              radial-gradient(ellipse at 50% 45%, rgba(101,65,214,.25), transparent 42%),
+              radial-gradient(ellipse at 18% 82%, rgba(20,184,166,.12), transparent 35%),
+              radial-gradient(ellipse at 82% 18%, rgba(119,75,255,.16), transparent 34%),
+              #070914;
+            animation: ddxIntroFade 7.2s cubic-bezier(.7,0,.2,1) forwards;
+            pointer-events: none;
+        }
+        .ddx-intro:before, .ddx-intro:after {
+            content:""; position:absolute; width:min(72vw,720px); aspect-ratio:1;
+            border:1px solid rgba(164,139,255,.17); border-radius:50%;
+            box-shadow:0 0 70px rgba(111,75,255,.12), inset 0 0 70px rgba(111,75,255,.08);
+            animation:ddxOrbit 24s linear infinite;
+        }
+        .ddx-intro:after {
+            width:min(54vw,540px); border-style:dashed; border-color:rgba(95,226,218,.2);
+            animation-direction:reverse; animation-duration:32s;
+        }
+        .ddx-stars {
+            position:absolute; inset:-50%; opacity:.65;
+            background-image:
+              radial-gradient(2px 2px at 12% 18%, #fff 50%, transparent 60%),
+              radial-gradient(1px 1px at 34% 72%, #a99aff 50%, transparent 60%),
+              radial-gradient(2px 2px at 68% 32%, #fff 50%, transparent 60%),
+              radial-gradient(1px 1px at 83% 81%, #72e6dd 50%, transparent 60%),
+              radial-gradient(1px 1px at 52% 12%, #fff 50%, transparent 60%);
+            background-size:370px 310px; animation:ddxOrbit 90s linear infinite;
+        }
+        .ddx-intro-content { position:relative; z-index:2; padding:24px; animation:ddxLogoRise 1.35s cubic-bezier(.16,1,.3,1) both; }
+        .ddx-emblem {
+            width:112px; height:132px; margin:0 auto 26px; display:grid; place-items:center;
+            border-radius:25px; transform:perspective(700px) rotateY(-12deg) rotateX(8deg);
+            background:linear-gradient(145deg,rgba(160,132,255,.28),rgba(17,22,43,.9));
+            border:1px solid rgba(195,177,255,.6);
+            box-shadow:0 0 24px rgba(132,94,255,.55), 0 0 95px rgba(92,64,222,.32), inset 0 1px 0 #ffffff66;
+            animation:ddxPulse 3.2s ease-in-out infinite;
+        }
+        .ddx-emblem span { font-size:62px; filter:drop-shadow(0 8px 18px #8c69ff99); }
+        .ddx-title {
+            margin:0; color:#fff; font-size:clamp(42px,8vw,82px); line-height:1;
+            font-weight:950; letter-spacing:-.065em;
+            text-shadow:0 0 22px rgba(156,126,255,.75),0 0 70px rgba(104,76,255,.45);
+        }
+        .ddx-title em { color:#b8a5ff; font-style:normal; }
+        .ddx-subtitle { margin:18px 0 0; color:#b8bfd5; font-size:clamp(10px,1.5vw,14px);
+            letter-spacing:.28em; font-weight:800; text-transform:uppercase; }
+        .ddx-loading { width:min(250px,60vw); height:3px; margin:34px auto 0; overflow:hidden;
+            border-radius:9px; background:#ffffff18; }
+        .ddx-loading:after { content:""; display:block; height:100%; width:42%;
+            background:linear-gradient(90deg,transparent,#a99aff,#69e7db,transparent);
+            background-size:220% 100%; animation:ddxShimmer 1.5s linear infinite; }
+        div[data-testid="stLinkButton"], .stLinkButton {
+            opacity:0; transform:translateY(24px) scale(.95);
+            animation:ddxLoginReveal 1.15s cubic-bezier(.16,1,.3,1) 4.15s both;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .ddx-intro { animation:ddxIntroFade .01s linear .01s forwards; }
+            .ddx-intro-content, .ddx-emblem, .ddx-stars, .ddx-intro:before, .ddx-intro:after { animation:none; }
+            div[data-testid="stLinkButton"], .stLinkButton { opacity:1; transform:none; animation:none; }
+        }
+        </style>
+        <div class="ddx-intro" aria-hidden="true">
+          <div class="ddx-stars"></div>
+          <div class="ddx-intro-content">
+            <div class="ddx-emblem"><span>🎴</span></div>
+            <h1 class="ddx-title">DROP<em>DEX</em></h1>
+            <p class="ddx-subtitle">Sammeln · Entdecken · Tauschen</p>
+            <div class="ddx-loading"></div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown("<div style='height: 8vh;'></div>", unsafe_allow_html=True)
     col_l, col_mid, col_r = st.columns([1, 1.4, 1])
     with col_mid:
         st.markdown(
@@ -121,9 +214,9 @@ def _render_center_login() -> None:
             unsafe_allow_html=True,
         )
         st.markdown(
-            "<h3 style='text-align:center; margin-top:0;'>Anmeldung erforderlich</h3>"
+            "<h3 style='text-align:center; margin-top:0;'>Willkommen bei Dropdex</h3>"
             "<p style='text-align:center; color:#a2a4bd;'>"
-            "Melde dich mit Twitch an, um die Tauschbörse zu nutzen.</p>",
+            "Deine Sammlung. Deine Tauschpartner. Deine Community.</p>",
             unsafe_allow_html=True,
         )
         if twitch_auth.is_configured():
