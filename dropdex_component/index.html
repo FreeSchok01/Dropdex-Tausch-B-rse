@@ -1,0 +1,87 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0b0e16}
+#app{display:block;width:100%;height:100%;border:0;background:#0b0e16}
+</style>
+</head>
+<body>
+<iframe id="app" title="Dropdex Kartenarchiv Cloud" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"></iframe>
+<script>
+(() => {
+  const app = document.getElementById("app");
+  let currentHtml = "";
+  let currentResponses = [];
+  let componentReady = false;
+
+  function sendHeight(height) {
+    window.parent.postMessage({
+      isStreamlitMessage: true,
+      type: "streamlit:setFrameHeight",
+      height: Math.max(720, Math.min(1800, Number(height) || 1100))
+    }, "*");
+  }
+
+  function sendResponses() {
+    if (!app.contentWindow) return;
+    app.contentWindow.postMessage({
+      type: "dropdex-api-responses",
+      responses: currentResponses
+    }, "*");
+  }
+
+  function componentValue(value) {
+    window.parent.postMessage({
+      isStreamlitMessage: true,
+      type: "streamlit:setComponentValue",
+      value
+    }, "*");
+  }
+
+  app.addEventListener("load", () => {
+    sendResponses();
+    sendHeight(1100);
+  });
+
+  window.addEventListener("message", event => {
+    const data = event.data || {};
+    if (data.type === "streamlit:render") {
+      const args = data.args || {};
+      currentResponses = Array.isArray(args.responses) ? args.responses : [];
+      const nextHtml = typeof args.html === "string" ? args.html : "";
+      if (nextHtml && nextHtml !== currentHtml) {
+        currentHtml = nextHtml;
+        app.srcdoc = nextHtml;
+      } else {
+        sendResponses();
+      }
+      sendHeight(args.height || 1100);
+      return;
+    }
+    if (data.type === "dropdex:api-request" && data.request && typeof data.request === "object") {
+      componentValue({
+        kind: "api",
+        request: data.request,
+        sent_at: Date.now()
+      });
+      return;
+    }
+    if (data.type === "dropdex:height") {
+      sendHeight(data.height);
+    }
+  });
+
+  window.parent.postMessage({
+    isStreamlitMessage: true,
+    type: "streamlit:componentReady",
+    apiVersion: 1
+  }, "*");
+  componentReady = true;
+  sendHeight(1100);
+})();
+</script>
+</body>
+</html>
