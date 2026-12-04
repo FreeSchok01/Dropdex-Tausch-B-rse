@@ -125,7 +125,12 @@ async function downloadApi(url) {
     html = html.replace("Browser / Synchronisierung", "Cloud-Synchronisierung")
     html = html.replace("Datenquelle, Abgleichstatus und Export.", "Cloud-Synchronisierung, Abgleichstatus und Export.")
     html = html.replace("127.0.0.1:8786", "Streamlit Cloud")
+    html = html.replace(
+        "Noch keine Kartendaten aus dem Browser empfangen. Erweiterung installieren, neu laden und Dropdex-Sammlung öffnen.",
+        "Cloud-Betrieb: Die lokale Browser-Bridge ist nicht verfügbar. Verwende die öffentlichen Cloud-Scraper im Adminbereich."
+    )
     html = html.replace("Die Browser-Erweiterung", "Die Cloud-Synchronisierung")
+    html = html.replace("Browser-Übertragungen", "Cloud-Scraper-Übertragungen")
     html = html.replace(
         "Lokales Kartenarchiv. Jede Karte wird global nur einmal gespeichert.",
         "Dropdex Cloud-Archiv. Jede Karte wird global nur einmal gespeichert."
