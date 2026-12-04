@@ -42,6 +42,7 @@ import streamlit as st
 import auth_ui  # Twitch-Login + Admin-Dashboard (siehe auth_ui.py / db.py / twitch_auth.py)
 import chat  # eigenständiges Mini-Modul für den "💬 Chat"-Reiter (siehe chat.py)
 import db  # eigenes Profil je Account + Fortschrittsverlauf (siehe db.py)
+import dropdex_archive  # globaler Kartenkatalog mit Firestore-Speicherung
 import fb  # Firestore-Verbindung (siehe fb.py)
 import maintenance  # eigenständiges Mini-Modul für den Wartungsmodus (siehe maintenance.py)
 import notifications  # eigenständiges Mini-Modul für den "🔔 News"-Reiter (siehe notifications.py)
@@ -5906,9 +5907,234 @@ def render_news_tab(user: Dict[str, Any]) -> None:
                 st.rerun()
 
 
+
+
+def render_card_search_page(user: Dict[str, Any]) -> None:
+    """Globaler öffentlicher Kartenkatalog mit Bildersuche und persönlichem Fehlbestand."""
+    st.markdown('<div class="section-title">🗂️ Dropdex Kartenarchiv</div>', unsafe_allow_html=True)
+    st.caption(
+        "Durchsuche den öffentlichen Kartenbestand nach Namen, Deck oder Streamer. "
+        "Mit geladenem eigenen Profil kannst du zusätzlich nur fehlende Karten, vorhandene Karten "
+        "oder deine Dubletten anzeigen."
+    )
+
+    # Nur Admins dürfen den öffentlichen Katalog neu einlesen. Die Ergebnisse landen
+    # dauerhaft in Firestore und bleiben auch nach einem Streamlit-Neustart verfügbar.
+    if user.get("is_admin"):
+        with st.expander("🛠️ Öffentlichen Kartenkatalog synchronisieren", expanded=False):
+            pages = st.slider(
+                "Anzahl Katalogseiten",
+                min_value=1,
+                max_value=100,
+                value=3,
+                help="Jede Seite enthält mehrere öffentliche Decks. Für einen ersten Test wenige Seiten wählen.",
+                key="archive_sync_pages",
+            )
+            st.caption(
+                "Es werden ausschließlich öffentlich erreichbare Dropdex-Decks und deren Kartenbilder "
+                "eingelesen. Private Profile, Cookies und Zugangsdaten werden nicht verwendet."
+            )
+            if st.button("🌐 Katalog jetzt synchronisieren", type="primary", key="archive_sync_start"):
+                bar = st.progress(0.0, text="Starte öffentlichen Katalogabgleich …")
+                try:
+                    result = dropdex_archive.sync_catalog(
+                        max_pages=pages,
+                        progress=lambda fraction, message: bar.progress(
+                            min(max(float(fraction), 0.0), 1.0), text=str(message)
+                        ),
+                    )
+                    st.session_state.pop("archive_catalog_records", None)
+                    st.session_state.pop("archive_catalog_meta", None)
+                    if result.get("status") == "partial":
+                        st.warning(
+                            f"Teilweiser Import: {result.get('decks', 0):,} Decks und "
+                            f"{result.get('cards', 0):,} Karten gespeichert. "
+                            f"{result.get('failure_count', 0):,} Abrufe waren nicht erfolgreich."
+                        )
+                        examples = result.get("failures") or []
+                        if examples:
+                            with st.expander("Details zu nicht geladenen Decks"):
+                                for item in examples[:20]:
+                                    st.write("• " + str(item))
+                    else:
+                        st.success(
+                            f"Katalog aktualisiert: {result.get('decks', 0):,} Decks und "
+                            f"{result.get('cards', 0):,} Karten wurden dauerhaft gespeichert."
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"Der Katalog konnte nicht vollständig synchronisiert werden: {exc}")
+                finally:
+                    bar.empty()
+
+    # Eigenes Profil ist optional für die globale Suche, wird aber für die
+    # Fehlend-/Vorhanden-/Dublettenfilter benötigt.
+    with st.expander("👤 Mein Dropdex-Profil für den Sammlungsfilter", expanded=False):
+        own_url, own_name = my_profile_picker(user)
+        if st.button(
+            "📥 Meine Sammlung laden / aktualisieren",
+            key="archive_load_own_collection",
+            disabled=not own_url.strip(),
+        ):
+            fetch_page.clear()
+            fetch_deck_catalog.clear()
+            fetch_profile_deck.clear()
+            bar = st.progress(0.0, text="Lade deine vollständige Sammlung …")
+            try:
+                inventory = load_my_full_profile(
+                    own_url,
+                    progress=lambda fraction, message: bar.progress(
+                        min(max(float(fraction), 0.0), 1.0), text=str(message)
+                    ),
+                )
+                if not inventory:
+                    raise RuntimeError("Es wurden keine Karten-Slots in deinem Profil erkannt.")
+                st.session_state["myprofile_inv"] = inventory
+                st.success(f"{len(inventory):,} Kartenplätze von {own_name or 'deinem Profil'} geladen.")
+            except Exception as exc:  # noqa: BLE001
+                st.session_state.pop("myprofile_inv", None)
+                st.error(f"Deine Sammlung konnte nicht geladen werden: {exc}")
+            finally:
+                bar.empty()
+
+    own_inventory = st.session_state.get("myprofile_inv")
+    own_counts: Dict[str, int] = {}
+    if own_inventory:
+        own_counts = {
+            str(card.get("id")): int(card.get("count") or 0)
+            for card in own_inventory
+            if card.get("id") is not None
+        }
+
+    if "archive_catalog_records" not in st.session_state:
+        try:
+            records, meta = dropdex_archive.load_catalog()
+            st.session_state["archive_catalog_records"] = records
+            st.session_state["archive_catalog_meta"] = meta
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Der Kartenkatalog konnte nicht aus Firestore geladen werden: {exc}")
+            return
+
+    records = st.session_state.get("archive_catalog_records") or []
+    meta = st.session_state.get("archive_catalog_meta") or {}
+    if not records:
+        st.info(
+            "Der globale Kartenkatalog ist noch leer. Ein Admin muss ihn oben über "
+            "„Öffentlichen Kartenkatalog synchronisieren“ einlesen."
+        )
+        return
+
+    last_update = meta.get("updated_at") or "noch nicht angegeben"
+    status = str(meta.get("status") or "unbekannt")
+    status_label = "vollständig" if status == "complete" else ("teilweise" if status == "partial" else status)
+    st.markdown(
+        f"**{len(records):,} Karten im Katalog** · Importstatus: **{status_label}** · "
+        f"Letzte Synchronisierung: {last_update}"
+    )
+    if status == "partial":
+        st.warning(
+            "Der letzte Import war teilweise erfolgreich. Karten, die bei diesem Durchlauf nicht "
+            "öffentlich geladen werden konnten, können noch fehlen."
+        )
+
+    modes = ["Alle Katalogkarten", "Nur mir fehlende Karten", "Nur vorhandene Karten", "Nur meine Dubletten"]
+    mode = st.radio(
+        "Welche Karten anzeigen?",
+        modes,
+        horizontal=True,
+        key="archive_card_mode",
+    )
+    if mode != "Alle Katalogkarten" and not own_inventory:
+        st.info("Lade zuerst oben deine eigene Sammlung. Erst dann kann die App zuverlässig erkennen, welche Karten dir fehlen.")
+        return
+
+    query = st.text_input(
+        "Kartenname suchen",
+        placeholder="Kartennamen eingeben, z. B. Headset …",
+        key="archive_card_query",
+    )
+    deck_query = st.text_input(
+        "Optional nach Deck oder Streamer filtern",
+        placeholder="Deck- oder Streamername …",
+        key="archive_deck_query",
+    )
+    q_tokens = [token for token in re.split(r"\s+", query.casefold().strip()) if token]
+    deck_tokens = [token for token in re.split(r"\s+", deck_query.casefold().strip()) if token]
+
+    filtered: List[Dict[str, Any]] = []
+    for card in records:
+        card_id = str(card.get("id") or "")
+        count = own_counts.get(card_id, 0)
+        if mode == "Nur mir fehlende Karten" and count != 0:
+            continue
+        if mode == "Nur vorhandene Karten" and count < 1:
+            continue
+        if mode == "Nur meine Dubletten" and count < 2:
+            continue
+        haystack = " ".join(
+            str(card.get(field) or "")
+            for field in ("name", "deck_name", "streamer", "rarity")
+        ).casefold()
+        if any(token not in haystack for token in q_tokens + deck_tokens):
+            continue
+        row = dict(card)
+        row["_own_count"] = count if own_inventory else None
+        filtered.append(row)
+
+    rarity_sort = {"Shiny": 0, "Legendary": 1, "Epic": 2, "Rare": 3, "Uncommon": 4, "Common": 5}
+    filtered.sort(key=lambda card: (
+        rarity_sort.get(str(card.get("rarity") or ""), 99),
+        str(card.get("deck_name") or "").casefold(),
+        int(card.get("index") or 0),
+    ))
+    st.markdown(f"**{len(filtered):,} Treffer**")
+    if not filtered:
+        st.info("Keine Karten passen zu deiner Suche.")
+        return
+
+    page_size = st.selectbox("Karten pro Seite", [24, 48, 72, 96], index=1, key="archive_page_size")
+    total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
+    page_number = st.selectbox(
+        "Seite",
+        list(range(1, total_pages + 1)),
+        format_func=lambda value: f"{value} / {total_pages}",
+        key="archive_page_number",
+    )
+    start = (page_number - 1) * page_size
+    visible = filtered[start:start + page_size]
+
+    for offset in range(0, len(visible), 4):
+        columns = st.columns(4)
+        for column, card in zip(columns, visible[offset:offset + 4]):
+            with column:
+                with st.container(border=True):
+                    image_url = str(card.get("image_url") or "").strip()
+                    if image_url.startswith(("https://", "http://")):
+                        try:
+                            st.image(image_url, use_container_width=True)
+                        except Exception:  # noqa: BLE001
+                            st.markdown("🃏 *Kartenbild derzeit nicht verfügbar*")
+                    else:
+                        st.markdown("🃏 *Kein Kartenbild hinterlegt*")
+                    st.markdown("**" + str(card.get("name") or "Unbenannte Karte") + "**")
+                    rarity = str(card.get("rarity") or "Unbekannt")
+                    st.caption(f"{rarity} · {card.get('deck_name') or 'Unbekanntes Deck'}")
+                    st.caption("von " + str(card.get("streamer") or "Unbekannt"))
+                    st.caption(f"Kartenplatz {int(card.get('index') or 0)}")
+                    if own_inventory:
+                        count = int(card.get("_own_count") or 0)
+                        if count == 0:
+                            st.caption("❌ Fehlt in deiner Sammlung")
+                        elif count == 1:
+                            st.caption("✅ 1× vorhanden")
+                        else:
+                            st.caption(f"✅ {count}× vorhanden · {count - 1} Dublette(n)")
+
+
+
 SIDEBAR_NAV_GROUPS: List[Tuple[str, List[Tuple[str, str, str]]]] = [
     ("MENÜ", [
         ("profile", "👤", "Mein Profil"),
+        ("cards", "🗂️", "Kartenarchiv"),
         ("search", "🔍", "Meine fehlende Karten"),
         ("getrid", "🎯", "Karte loswerden"),
         ("trade", "🔄", "1:1 Tausch"),
@@ -5921,6 +6147,7 @@ SIDEBAR_NAV_GROUPS: List[Tuple[str, List[Tuple[str, str, str]]]] = [
 ]
 SIDEBAR_PAGE_LABELS: Dict[str, str] = {
     "profile": "👤 Mein Profil",
+    "cards": "🗂️ Kartenarchiv",
     "search": "🔍 Meine fehlende Karten",
     "getrid": "🎯 Karte loswerden",
     "trade": "🔄 1:1 Tausch",
@@ -6037,15 +6264,15 @@ def _background_trade_check(user_id: int, own_url: str) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Tauschbörse · Dropdex Matcher",
+        page_title="Dropdex Kartenarchiv & Tauschbörse",
         page_icon="🔄",
         layout="wide",
         initial_sidebar_state="expanded",
     )
-    if st.session_state.get("_profile_loader_version") != 2:
+    if st.session_state.get("_profile_loader_version") != 3:
         for cache_key in ("myprofile_inv", "search_pool", "data"):
             st.session_state.pop(cache_key, None)
-        st.session_state["_profile_loader_version"] = 2
+        st.session_state["_profile_loader_version"] = 3
     st.markdown(CSS.replace("%%BG_IMAGE_DATA_URI%%", f"data:image/jpeg;base64,{BG_IMAGE_B64}"), unsafe_allow_html=True)
 
     st.markdown(
@@ -6114,7 +6341,9 @@ def main() -> None:
                 with st.expander("🛠️ Technische Details (nur für Admins sichtbar)"):
                     st.exception(exc)
 
-    if page == "👤 Mein Profil":
+    if page == "🗂️ Kartenarchiv":
+        _safe_render(render_card_search_page, user)
+    elif page == "👤 Mein Profil":
         _safe_render(render_my_profile_page, user)
     elif page == "🔍 Meine fehlende Karten":
         _safe_render(render_search_section, name_map, selected_rarities, user)
