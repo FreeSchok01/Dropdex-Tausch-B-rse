@@ -337,6 +337,9 @@ async function api(url, opts={}) {
         '<small>Dropdex Cloud-Archiv</small>',
         '<small>Online · angemeldet als ' + safe_name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + '</small>'
     )
+    # Letzte Normalisierung vor dem Cachen: keine fehlerhafte Deklaration darf den
+    # gesamten Browser-Start durch einen SyntaxError abbrechen.
+    html = re.sub(r"(deckCatalogOfficialTotal\s*=\s*0)\s*\);", r"\1;", html)
     _HTML_CACHE = html
     _HTML_CACHE_USER_VERSION = user_version
     return html
