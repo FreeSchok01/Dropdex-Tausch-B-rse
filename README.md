@@ -4,7 +4,7 @@ Dropdex läuft als **Streamlit-Webanwendung**. Die beiden Einstiegspfade `app.py
 
 ## Online-Betrieb
 
-Die Streamlit Community Cloud verwendet dieses GitHub-Repository als Quelle. Änderungen an den Dateien und an `requirements.txt` werden von Streamlit erkannt; bei geänderten Abhängigkeiten wird die App neu gebaut.
+Die Streamlit Community Cloud verwendet dieses GitHub-Repository als Quelle. `app.py` ist nur der Start-Launcher; die eigentliche Online-Anwendung liegt in `dropdex_tausch_matcher_app.py`. Änderungen an den Dateien und an `requirements.txt` werden von Streamlit erkannt; bei geänderten Abhängigkeiten wird die App neu gebaut.
 
 **Streamlit-Adresse:**
 
@@ -17,6 +17,8 @@ Die Streamlit Community Cloud verwendet dieses GitHub-Repository als Quelle. Än
 - Admin- und Supporter-Bereiche mit getrennter Rechteverwaltung
 - Eigenes Dropdex-Profil und Sammlungsfortschritt
 - Karten-/Deck-Parser für Dropdex-Profile
+- Globaler öffentlicher Kartenkatalog mit Kartenbildern, Namenssuche und Filtern nach fehlenden Karten / eigenem Bestand / Dubletten
+- Firestore-Speicherung der Katalogkarten, damit der Bestand Server-Neustarts übersteht
 - Fehlende Karten, Duplikate und 1:1-Tauschvergleich
 - Öffentliche Wunschlisten und Angebotsboard
 - Chat zwischen registrierten Nutzern
