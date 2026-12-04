@@ -1287,7 +1287,7 @@ def run_safe_card_dedupe() -> dict[str, Any]:
 
 _CLOUD_DB_CACHE: dict[str, Any] | None = None
 _CLOUD_DB_CACHE_AT = 0.0
-_CLOUD_DB_CACHE_TTL = 12.0
+_CLOUD_DB_CACHE_TTL = 60.0
 
 
 def load_db() -> dict[str, Any]:
