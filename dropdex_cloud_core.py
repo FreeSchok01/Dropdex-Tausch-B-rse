@@ -2457,6 +2457,20 @@ def sync_catalog(selection: dict[str, Any] | None = None) -> None:
     collected: dict[str, dict[str, Any]] = {}
     extra_cards: list[dict[str, Any]] = []
     warnings: list[str] = []
+
+    def persist_deck_checkpoint(stage: str) -> None:
+        """Sichert bereits gefundene Decks unabhängig vom Abschluss des Gesamtscans."""
+        if not collected:
+            return
+        try:
+            saved = cloud_store.save_catalog_deck_checkpoints(list(collected.values()))
+            logging.info("Deck-Zwischenspeicherung (%s): %s Decks nach Firestore übertragen", stage, saved)
+        except Exception as exc:  # noqa: BLE001
+            message = f"Deck-Zwischenspeicherung ({stage}) fehlgeschlagen: {type(exc).__name__}: {exc}"
+            if message not in warnings:
+                warnings.append(message)
+            logging.exception("Dropdex-Deck-Zwischenspeicherung fehlgeschlagen (%s)", stage)
+
     total_streamers = 0
     total_decks = 0
     total_pages = 1
@@ -2493,6 +2507,7 @@ def sync_catalog(selection: dict[str, Any] | None = None) -> None:
                 merge_collected_deck(collected, deck)
             if primary_deck_ids:
                 regular_catalog_pages_done = 1
+                persist_deck_checkpoint("Katalogseite 1")
             else:
                 regular_catalog_page_failures += 1
                 warnings.append("Katalogseite 1 lieferte keine kanonischen Deck-IDs.")
@@ -2550,6 +2565,10 @@ def sync_catalog(selection: dict[str, Any] | None = None) -> None:
                 for sid, deck in page_by_site.items():
                     primary_deck_ids.add(sid)
                     merge_collected_deck(collected, deck)
+                # Alle drei Seiten checkpointen: so bleiben auch Teilergebnisse
+                # eines langen Scans bei einem Cloud-Neustart erhalten.
+                if page_number % 3 == 0 or page_number == total_pages:
+                    persist_deck_checkpoint(f"Katalogseite {page_number}")
                 for payload in json_payloads_from_html(html):
                     extra_cards.extend(cards_from_json_payload(payload, url))
             except Exception as exc:
@@ -2633,6 +2652,8 @@ def sync_catalog(selection: dict[str, Any] | None = None) -> None:
                         event_pages_done += 1
                         progress = 68 + int(27 * event_pages_done / max(1, event_pages_total))
                         set_state(progress=progress, message=f"Eventdecks: {event['event_name']} · Seite {event_page}/{pages_for_event}")
+                if collected:
+                    persist_deck_checkpoint("Event-Abgleich")
                 if event_orphans:
                     warnings.append(f"{len(event_orphans)} Event-Ansichtseinträge konnten keiner der offiziellen Deck-IDs aus Alle Decks zugeordnet werden. Sie wurden nicht zusätzlich gezählt.")
             except Exception as exc:
@@ -2722,6 +2743,8 @@ def sync_catalog(selection: dict[str, Any] | None = None) -> None:
         else:
             set_state(progress=96, message="Streamerprofil-Suche laut Suchauswahl übersprungen.")
 
+        # Letzter Checkpoint vor der endgültigen Normalisierung und Speicherung.
+        persist_deck_checkpoint("vor Abschluss")
         warnings.append("Der Katalogabgleich verwendet ausschließlich eindeutige Deck-IDs aus der offiziellen Alle-Decks-Liste als Gesamtbestand. Event- und Streameransichten ergänzen diese Decks nur und werden nicht zusätzlich gezählt.")
         all_decks = list(collected.values())
         all_cards: list[dict[str, Any]] = []
