@@ -156,6 +156,7 @@ def _ensure_current_user_profile(user: dict[str, Any]) -> None:
         return
     username = core.clean_text(user.get("own_profile_name") or user.get("twitch_username") or uid)
     core.USER_STATE.setdefault("found_users", {}).setdefault(uid, username)
+    token = core.set_current_cloud_account(str(user.get("twitch_id") or user.get("id") or ""))
     try:
         cloud_store.save_scraped_users(core.USER_STATE["found_users"])
         settings = core.get_community_settings()
@@ -163,6 +164,8 @@ def _ensure_current_user_profile(user: dict[str, Any]) -> None:
             core.set_my_profile(uid)
     except Exception:
         logging.exception("Eigenes Profil konnte nicht als Community-Standard übernommen werden")
+    finally:
+        core.reset_current_cloud_account(token)
 
 
 def _safe_json_download(filename: str, value: Any) -> dict[str, Any]:
@@ -325,6 +328,22 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
             if path == "/api/admin/tasks":
                 _admin_required(user)
                 return {"ok": True, "data": core.SCRAPER_TASK_MANAGER.snapshot()}
+            if path == "/api/admin/access-users":
+                actor = user
+                if not (actor.get("is_admin") or actor.get("is_supporter")):
+                    raise PermissionError("Nur Admins und Supporter dürfen die Zugangsverwaltung öffnen.")
+                if core.account_db is None:
+                    raise RuntimeError("Die Twitch-Kontoverwaltung ist nicht verfügbar.")
+                query = core.clean_text(q("q")).casefold()
+                rows = []
+                for target in core.account_db.get_all_users():
+                    if query and query not in str(target.get("twitch_username", "")).casefold() and query not in str(target.get("twitch_id", "")):
+                        continue
+                    row = core._public_account_fields(target)
+                    row["can_moderate"] = core._account_can_moderate(actor, target)
+                    row["can_revoke"] = core._account_can_revoke(actor, target)
+                    rows.append(row)
+                return {"ok": True, "data": {"items": rows, "total": len(rows)}}
             if path == "/api/admin/users":
                 _admin_required(user)
                 return {"ok": True, "data": core.admin_user_list(core.clean_text(q("q")))}
@@ -380,14 +399,45 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
                     "tickets": core.support_ticket_list(),
                 }
                 return {"ok": True, "data": _safe_json_download("dropdex_diagnose.json", payload)}
+            if path == "/api/auth/status":
+                return {"ok": True, "data": {
+                    "authenticated": True,
+                    "user": {
+                        "id": user.get("id"), "twitch_id": user.get("twitch_id"),
+                        "username": user.get("twitch_username"),
+                        "is_admin": bool(user.get("is_admin")),
+                        "is_supporter": bool(user.get("is_supporter")),
+                        "is_approved": bool(user.get("is_approved")),
+                    },
+                }}
             if path == "/health":
                 return {"ok": True, "data": {"ok": True, "app": core.APP_NAME, "version": core.APP_VERSION}}
             return {"ok": False, "error": "Nicht gefunden: " + path}
 
         # ----- POST -----
+        if path == "/api/auth/logout":
+            try:
+                session_token = st.session_state.get("session_token")
+                if session_token and core.account_db is not None:
+                    core.account_db.delete_session(session_token)
+            except Exception:
+                logging.exception("Twitch-Session konnte nicht serverseitig widerrufen werden")
+            st.session_state.pop("auth_user", None)
+            st.session_state.pop("session_token", None)
+            st.session_state.pop("current_page", None)
+            try:
+                st.query_params.clear()
+            except Exception:
+                pass
+            return {"ok": True, "data": {"ok": True, "message": "Du wurdest abgemeldet."}}
         if path == "/api/browser-data":
             return {"ok": False, "error": "Die lokale Browser-Bridge kann nicht auf den Rechner eines Cloud-Servers zugreifen. Bitte den öffentlichen Katalog-Scraper verwenden."}
-        if path.startswith("/api/admin/") or path in {"/api/sync", "/api/search/settings", "/api/search/start", "/api/users/start", "/api/users/stop", "/api/collections/start", "/api/collections/stop", "/api/collections/scan-all", "/api/scrapers/pause", "/api/scrapers/resume"}:
+        if (path.startswith("/api/admin/") and path not in {"/api/admin/access-users", "/api/admin/access-user/update"}) or path in {"/api/sync", "/api/search/settings", "/api/search/start", "/api/users/start", "/api/users/stop", "/api/collections/start", "/api/collections/stop", "/api/collections/scan-all", "/api/scrapers/pause", "/api/scrapers/resume"}:
+            _admin_required(user)
+        if path == "/api/admin/access-users" or path == "/api/admin/access-user/update":
+            if not (user.get("is_admin") or user.get("is_supporter")):
+                raise PermissionError("Nur Admins und Supporter dürfen diese Aktion ausführen.")
+        if path == "/api/admin/access-approvals/revoke-all":
             _admin_required(user)
         if path == "/api/admin/database/dedupe":
             return {"ok": True, "data": core.run_safe_card_dedupe()}
@@ -504,6 +554,54 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
             return _tuple_result(core.delete_collection_alert(core.clean_text(body.get("alert_id"))))
         if path == "/api/community/alerts/read":
             return _tuple_result(core.mark_alert_read(core.clean_text(body.get("event_id"))))
+        if path == "/api/admin/access-user/update":
+            if core.account_db is None:
+                raise RuntimeError("Die Twitch-Kontoverwaltung ist nicht verfügbar.")
+            actor = user
+            target = core.account_db.get_user_by_id(body.get("user_id"))
+            action = core.clean_text(body.get("action"))
+            if not target:
+                return {"ok": False, "error": "Konto nicht gefunden."}
+            if action in {"approve", "unban", "revoke", "ban"}:
+                if not (actor.get("is_admin") or actor.get("is_supporter")):
+                    raise PermissionError("Nur Admins und Supporter dürfen moderieren.")
+                if action in {"ban", "unban"} and not core._account_can_moderate(actor, target):
+                    raise PermissionError("Du darfst dieses Konto aufgrund seiner Rolle nicht moderieren.")
+                if action == "approve" and target.get("is_banned") and not core._account_can_moderate(actor, target):
+                    raise PermissionError("Du darfst dieses Konto nicht entsperren.")
+                if action == "revoke" and not core._account_can_revoke(actor, target):
+                    raise PermissionError("Die Freigabe kann bei diesem Konto nicht entzogen werden.")
+                if action == "approve":
+                    core.account_db.set_approved(target["id"], True)
+                    if target.get("is_banned"):
+                        core.account_db.set_banned(target["id"], False)
+                elif action == "unban":
+                    core.account_db.set_banned(target["id"], False)
+                elif action == "revoke":
+                    core.account_db.set_approved(target["id"], False)
+                elif action == "ban":
+                    core.account_db.set_banned(target["id"], True)
+                return {"ok": True, "data": {"ok": True, "message": "Kontostatus wurde aktualisiert."}}
+            if action in {"make_admin", "remove_admin", "make_supporter", "remove_supporter"}:
+                if not actor.get("is_admin"):
+                    raise PermissionError("Nur Admins dürfen Rollen vergeben oder entziehen.")
+                if str(actor.get("id")) == str(target.get("id")):
+                    return {"ok": False, "error": "Die eigene Rolle kann hier nicht geändert werden."}
+                if action == "make_admin":
+                    core.account_db.set_admin(target["id"], True)
+                elif action == "remove_admin":
+                    core.account_db.set_admin(target["id"], False)
+                elif action == "make_supporter":
+                    core.account_db.set_supporter(target["id"], True)
+                elif action == "remove_supporter":
+                    core.account_db.set_supporter(target["id"], False)
+                return {"ok": True, "data": {"ok": True, "message": "Rolle wurde aktualisiert."}}
+            return {"ok": False, "error": "Unbekannte Aktion."}
+        if path == "/api/admin/access-approvals/revoke-all":
+            if core.account_db is None:
+                raise RuntimeError("Die Twitch-Kontoverwaltung ist nicht verfügbar.")
+            count = core.account_db.revoke_all_approvals_except_admins()
+            return {"ok": True, "data": {"ok": True, "count": count, "message": f"Bei {count} Konten wurde die Freigabe entzogen."}}
         if path == "/api/admin/users/update":
             priority = body.get("priority") if isinstance(body.get("priority"), bool) else None
             note = body.get("note") if isinstance(body.get("note"), str) else None
