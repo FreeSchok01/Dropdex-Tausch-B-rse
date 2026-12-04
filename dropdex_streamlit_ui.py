@@ -201,7 +201,7 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
     q = lambda key, default="": str((params.get(key) or [default])[0])
     uid = core.clean_text(q("uid"))
     is_admin = bool(user.get("is_admin"))
-    account = str(user.get("twitch_id") or "")
+    account = str(user.get("twitch_id") or user.get("id") or "")
     token = core.set_current_cloud_account(account)
 
     try:
