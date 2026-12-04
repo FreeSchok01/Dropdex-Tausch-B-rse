@@ -14,7 +14,7 @@ import db
 
 def main() -> None:
     st.set_page_config(
-        page_title="Dropdex Kartenarchiv",
+        page_title="Dropdex TauschBörse",
         page_icon="🎴",
         layout="wide",
         initial_sidebar_state="collapsed",
