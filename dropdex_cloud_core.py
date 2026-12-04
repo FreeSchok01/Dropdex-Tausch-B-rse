@@ -6186,10 +6186,17 @@ def set_auto_search_enabled(enabled: bool) -> dict[str, Any]:
         saved = save_search_settings(settings)
         SCRAPER_TASK_MANAGER.resume_all()
         _AUTO_SEARCH_FORCE_CATALOG.set()
+        queued_collections = 0
+        with USER_LOCK:
+            known_users = len(USER_STATE.get("found_users", {}))
+        if known_users:
+            queued_collections, _ = queue_all_user_collections()
         ensure_auto_search_supervisor()
         _auto_search_cycle()
         status = auto_search_status()
         message = "Automatik ist aktiv: Katalog, neue User und bekannte Sammlungen werden automatisch geprüft."
+        if queued_collections:
+            message += " " + str(queued_collections) + " bekannte Sammlungen wurden zur sofortigen Neuprüfung vorgemerkt."
         if not status["playwright_available"]:
             message += " Playwright fehlt in der Cloud-Umgebung; User- und Sammlungs-Finder können erst nach Installation starten."
         return {"ok": True, "enabled": True, "settings": saved, "status": status, "message": message}
