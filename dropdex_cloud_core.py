@@ -3234,6 +3234,81 @@ def save_search_settings(value: Any) -> dict[str, bool]:
         cloud_store.save_search_settings(normalized)
     return dict(normalized)
 
+# ---------------------------------------------------------------------------
+# Cloud-runtime state. Runtime files live in /tmp only; durable copies are in Firestore.
+# ---------------------------------------------------------------------------
+SEARCH_SETTINGS_LOCK = threading.RLock()
+load_search_settings()
+
+USER_SOURCE_URLS = [
+    BASE_URL + "/de/bestenliste?tab=stats",
+    BASE_URL + "/de/bestenliste",
+    BASE_URL + "/de",
+]
+USER_TARGET_DEFAULT = 1200
+USER_CSV_FILE = DATA_DIR / "dropdex_alle_user.csv"
+NEW_USER_CSV_FILE = DATA_DIR / "dropdex_neue_user.csv"
+USER_SCRAPER_AUTOSTART = False
+USER_HTTP_WORKERS = 2
+USER_BASE_DELAY = (3.0, 6.0)
+USER_IDLE_DELAY = (60.0, 120.0)
+USER_IDLE_AFTER_SECONDS = 1800
+USER_MAX_SLOWDOWN = 16.0
+USER_FALLBACK_AFTER = 3
+USER_DISABLE_AFTER = 3
+USER_PROFILE_CRAWL = True
+USER_CRAWL_GIVE_UP_AFTER = 60
+USER_MAX_DYNAMIC_SOURCES = 60
+USER_BROWSER_DELAY = (5.0, 10.0)
+USER_SCROLL_MAX = 15
+USER_RESTART_BROWSER_AFTER = 200
+USER_STATS_EVERY_SECONDS = 60
+USER_SAVE_EVERY_SECONDS = 10
+USER_INITIAL_FILL_SECONDS = 120
+USER_SCRAPER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+USER_DISCORD_WEBHOOK = os.environ.get("DISCORD_NEWUSER_WEBHOOK", "").strip()
+USER_ID_PATTERN = r"c[a-z0-9]{24}"
+USER_ID_ANY_RE = re.compile(r"de[\\/]+u[\\/]+(" + USER_ID_PATTERN + r")", re.I)
+USER_TOTAL_RE = re.compile(r"([\d.]{1,7})\s*(?:<[^>]*>\s*)*registrierte\s+Accounts", re.I)
+USER_BAD_TITLES = {"dropdex", "dropdex.de", "profil", "profile"}
+USER_LOCK = threading.RLock()
+USER_STATE: dict[str, Any] = {
+    "is_scraping": False, "found_users": {}, "stop_requested": False,
+    "last_error": None, "target": USER_TARGET_DEFAULT,
+}
+USER_NEW_LOG: list[tuple[str, str, str]] = []
+USER_CRAWLER_REF: dict[str, Any] = {"crawler": None}
+USER_SCRAPER_THREAD: threading.Thread | None = None
+
+USER_COLLECTION_FILE = DATA_DIR / "dropdex_user_sammlungen.json"
+USER_COLLECTION_RESCAN_HOURS = 168
+USER_COLLECTION_PARTIAL_RESCAN_HOURS = 24
+USER_COLLECTION_MAX_DECKS_PER_PROFILE = 1000
+USER_COLLECTION_DELAY = (0.75, 1.45)
+USER_COLLECTION_LOCK = threading.RLock()
+USER_COLLECTION_DATA: dict[str, Any] = {"version": 1, "updated_at": None, "users": {}}
+USER_COLLECTION_FORCE_QUEUE: set[str] = set()
+
+COLLECTION_SCRAPER_AUTOSTART = False
+COLLECTION_SCRAPER_POLL_SECONDS = 12.0
+COLLECTION_SCRAPER_STATE: dict[str, Any] = {
+    "is_running": False, "stop_requested": False, "last_error": None,
+    "message": "Sammlungs-Scraper wartet auf Start.",
+    "current_profile": "", "current_uid": "", "current_deck": "",
+    "current_deck_index": 0, "current_deck_total": 0, "queue_size": 0,
+    "profiles_known": 0, "profiles_scanned_session": 0,
+    "last_profile": "", "last_scan": None, "requests": 0,
+}
+COLLECTION_SCRAPER_LOCK = threading.RLock()
+COLLECTION_SCRAPER_FORCE_QUEUE: deque[str] = deque()
+COLLECTION_SCRAPER_FORCE_SET: set[str] = set()
+COLLECTION_SCRAPER_REF: dict[str, Any] = {"scanner": None}
+COLLECTION_SCRAPER_THREAD: threading.Thread | None = None
+
+
 def _repair_embedded_x_quantity_false_positives(users: dict[str, Any]) -> int:
     """Korrigiert falsche Dubletten, wenn das x+Zahl-Suffix Teil des Kartennamens ist.
 
