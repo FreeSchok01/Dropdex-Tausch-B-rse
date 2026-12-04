@@ -60,6 +60,7 @@ jobs:
           assert "function refreshAutoSearchStatus()" in rendered, "Automatic search status panel missing"
           assert "const __dropdexServerAuthBootstrap =" in rendered, "Server-side auth bootstrap missing"
           assert "window.refreshDropdexAuth(false);" not in rendered, "Blocking duplicate auth request remains"
+          assert "deckCatalogOfficialTotal=0);" not in rendered, "Malformed frontend state declaration remains"
 
           auth = _dispatch_api({"url": "/api/auth/status", "method": "GET"}, test_user)
           assert auth["ok"], "Embedded auth status API failed"
@@ -121,7 +122,7 @@ jobs:
               script_path = pathlib.Path("/tmp") / ("dropdex-inline-" + str(script_index) + ".js")
               script_path.write_text(script_text, encoding="utf-8")
               checked = subprocess.run(["node", "--check", str(script_path)], capture_output=True, text=True)
-              assert checked.returncode == 0, "Inline JavaScript syntax error in script " + str(script_index) + ": " + checked.stderr
+              assert checked.returncode == 0, "Inline JavaScript syntax error in script " + str(script_index) + " (start=" + repr(script_text.splitlines()[:5]) + "): " + checked.stderr
           print("Checked " + str(len(inline_scripts)) + " inline JavaScript blocks with Node.js")
           print("Dropdex Cloud UI, queued API bridge, admin scraper permissions, auto search and search routes OK")
           PY
