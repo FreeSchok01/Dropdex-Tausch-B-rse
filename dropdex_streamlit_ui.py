@@ -447,14 +447,22 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
                 }
                 return {"ok": True, "data": _safe_json_download("dropdex_diagnose.json", payload)}
             if path == "/api/auth/status":
+                # render_cloud_ui() wird ausschließlich nach erfolgreichem Twitch-Login,
+                # Datenbankprüfung und Freigabe aufgerufen. Diese Antwort versorgt den
+                # zusätzlichen Login-Gate im eingebetteten Frontend mit demselben Status.
                 return {"ok": True, "data": {
+                    "database_ready": True,
+                    "oauth_configured": True,
                     "authenticated": True,
                     "user": {
-                        "id": user.get("id"), "twitch_id": user.get("twitch_id"),
-                        "username": user.get("twitch_username"),
+                        "id": user.get("id"),
+                        "twitch_id": user.get("twitch_id"),
+                        "twitch_username": user.get("twitch_username"),
+                        "profile_image_url": user.get("profile_image_url") or "",
                         "is_admin": bool(user.get("is_admin")),
                         "is_supporter": bool(user.get("is_supporter")),
                         "is_approved": bool(user.get("is_approved")),
+                        "is_banned": bool(user.get("is_banned")),
                     },
                 }}
             if path == "/health":
