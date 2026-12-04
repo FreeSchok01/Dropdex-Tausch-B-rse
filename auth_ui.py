@@ -295,6 +295,113 @@ def _render_center_login() -> None:
             )
 
 
+def _render_maintenance_page(show_admin_login: bool = False) -> None:
+    """Vollbild-Wartungsseite mit dauerhaft laufender Animation."""
+    login_html = ""
+    if show_admin_login and twitch_auth.is_configured():
+        login_url = html_lib.escape(str(twitch_auth.get_login_url()), quote=True)
+        login_html = (
+            '<a class="ddx-maintenance-admin" href="' + login_url + '">'
+            '🛡️ Admin-Anmeldung mit Twitch</a>'
+            '<p class="ddx-maintenance-note">Nur freigeschaltete Admin-Konten können die Wartung umgehen.</p>'
+        )
+    elif show_admin_login:
+        login_html = '<p class="ddx-maintenance-note">Die Admin-Anmeldung ist momentan nicht konfiguriert.</p>'
+
+    st.markdown(
+        r"""
+        <style>
+        @keyframes ddxMaintSpin { to { transform:rotate(360deg); } }
+        @keyframes ddxMaintSpinBack { to { transform:rotate(-360deg); } }
+        @keyframes ddxMaintPulse { 0%,100% { opacity:.45; transform:scale(.94); } 50% { opacity:1; transform:scale(1.06); } }
+        @keyframes ddxMaintSweep { 0% { transform:translateX(-130%); } 100% { transform:translateX(360%); } }
+        @keyframes ddxMaintFloat { 0%,100% { transform:translateY(0) rotate(-8deg); } 50% { transform:translateY(-13px) rotate(5deg); } }
+        .ddx-maintenance {
+          position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;overflow:hidden;
+          padding:24px;color:#f5f6ff;text-align:center;
+          background:radial-gradient(ellipse at 50% 43%,#282456 0%,#11172d 42%,#060914 82%);
+          font-family:Inter,Segoe UI,Arial,sans-serif;
+        }
+        .ddx-maintenance:before {
+          content:"";position:absolute;inset:-45%;
+          background:repeating-linear-gradient(90deg,transparent 0 59px,#aab4ff0b 60px),
+                     repeating-linear-gradient(0deg,transparent 0 59px,#aab4ff0b 60px);
+          transform:perspective(520px) rotateX(62deg) scale(1.7);transform-origin:50% 70%;
+          animation:ddxMaintSweep 12s linear infinite;
+        }
+        .ddx-maintenance:after {
+          content:"";position:absolute;inset:0;pointer-events:none;
+          background:radial-gradient(ellipse at center,transparent 25%,#030610bd 100%);
+        }
+        .ddx-maintenance-card {
+          position:relative;z-index:2;width:min(670px,96vw);padding:clamp(28px,5vw,54px) 25px;
+          border:1px solid #9891ff42;border-radius:26px;
+          background:linear-gradient(145deg,#161b35eF,#0d1426ee);
+          box-shadow:0 28px 100px #0009,0 0 90px #776aff1b,inset 0 1px #ffffff18;
+          backdrop-filter:blur(18px);
+        }
+        .ddx-maintenance-orbits {
+          position:relative;width:170px;height:170px;margin:0 auto 23px;border:1px solid #a99cff42;
+          border-radius:50%;box-shadow:0 0 52px #8d7aff25,inset 0 0 44px #8d7aff17;
+          animation:ddxMaintSpin 16s linear infinite;
+        }
+        .ddx-maintenance-orbits:before,.ddx-maintenance-orbits:after {
+          content:"";position:absolute;inset:13px;border:1px dashed #77e7df5c;border-radius:50%;
+          animation:ddxMaintSpinBack 11s linear infinite;
+        }
+        .ddx-maintenance-orbits:after { inset:34px;border-style:solid;border-color:#d8c68a65;animation-duration:8s; }
+        .ddx-maintenance-core {
+          position:absolute;inset:50px;display:grid;place-items:center;border-radius:22px;
+          background:linear-gradient(135deg,#9686ff,#4b4c9f 68%,#257d83);
+          box-shadow:0 0 42px #9686ff9c,0 10px 32px #0009;font-size:43px;
+          animation:ddxMaintPulse 2.4s ease-in-out infinite;
+        }
+        .ddx-maintenance-kicker { color:#aaa4ff;font-size:10px;font-weight:900;letter-spacing:.34em;text-transform:uppercase; }
+        .ddx-maintenance-title {
+          margin:13px 0 9px;font-size:clamp(29px,5.6vw,49px);line-height:1.04;font-weight:950;letter-spacing:-.045em;
+          background:linear-gradient(100deg,#fff 10%,#c9c1ff 48%,#7ce4dc 84%);
+          color:transparent;background-clip:text;-webkit-background-clip:text;
+        }
+        .ddx-maintenance-copy { margin:0 auto;color:#bec8e0;font-size:14px;line-height:1.7;max-width:480px; }
+        .ddx-maintenance-loader {
+          position:relative;width:min(360px,78vw);height:5px;margin:28px auto 13px;
+          overflow:hidden;border-radius:99px;background:#ffffff1a;
+        }
+        .ddx-maintenance-loader:after {
+          content:"";position:absolute;inset:0;width:38%;border-radius:inherit;
+          background:linear-gradient(90deg,transparent,#a99aff,#6ce0d7,transparent);
+          box-shadow:0 0 20px #9f91ff;animation:ddxMaintSweep 2s ease-in-out infinite;
+        }
+        .ddx-maintenance-state { color:#8f9dbd;font-size:10px;font-weight:800;letter-spacing:.19em;text-transform:uppercase; }
+        .ddx-maintenance-admin {
+          display:inline-flex;align-items:center;justify-content:center;gap:8px;margin-top:27px;
+          padding:12px 19px;border:1px solid #8277d9;border-radius:12px;
+          background:linear-gradient(135deg,#5d52ad,#343b78);color:#fff!important;
+          font-weight:800;text-decoration:none!important;box-shadow:0 8px 28px #5344b744;
+        }
+        .ddx-maintenance-admin:hover { border-color:#c5bbff;filter:brightness(1.13); }
+        .ddx-maintenance-note { margin:10px 0 0;color:#7f8cad;font-size:11px; }
+        @media(prefers-reduced-motion:reduce) {
+          .ddx-maintenance:before,.ddx-maintenance-orbits,.ddx-maintenance-orbits:before,
+          .ddx-maintenance-orbits:after,.ddx-maintenance-core,.ddx-maintenance-loader:after { animation:none!important; }
+        }
+        </style>
+        <div class="ddx-maintenance" role="status" aria-live="polite">
+          <div class="ddx-maintenance-card">
+            <div class="ddx-maintenance-orbits" aria-hidden="true"><div class="ddx-maintenance-core">🎴</div></div>
+            <div class="ddx-maintenance-kicker">Dropdex TauschBörse</div>
+            <h1 class="ddx-maintenance-title">Sorry, wir warten gerade die Seite.</h1>
+            <p class="ddx-maintenance-copy">Wir bringen die TauschBörse auf den neuesten Stand. Decks, Karten und Community werden gewartet und geprüft. Gleich geht es weiter.</p>
+            <div class="ddx-maintenance-loader" aria-hidden="true"></div>
+            <div class="ddx-maintenance-state">Wartungsarbeiten laufen · Bitte habe einen Moment Geduld</div>
+            __ADMIN_LOGIN_SLOT__
+          </div>
+        </div>
+        """.replace("__ADMIN_LOGIN_SLOT__", login_html),
+        unsafe_allow_html=True,
+    )
+
+
 def render_login_gate() -> bool:
     """Login-Button / Bann-Meldung in der Sidebar.
 
@@ -308,6 +415,14 @@ def render_login_gate() -> bool:
     _restore_session_from_url()
 
     user = st.session_state.get("auth_user")
+
+    # Während der Wartung bleibt die Seite öffentlich erreichbar; nicht angemeldete
+    # Besucher sehen die Wartungsanimation und einen ausschließlich für Admins
+    # gedachten Twitch-Login. Die Admin-Rolle wird nach dem OAuth-Callback erneut
+    # serverseitig aus der Kontodatenbank geprüft.
+    if maintenance.is_maintenance_mode() and not user:
+        _render_maintenance_page(show_admin_login=True)
+        return False
 
     # Status frisch aus der DB nachladen (ein Admin könnte ihn inzwischen
     # geändert haben, z.B. gerade eben gesperrt).
@@ -385,19 +500,7 @@ def render_login_gate() -> bool:
     # ---- Wartungsmodus: nur Admins kommen durch, alle anderen sehen nur diese
     # Meldung statt der eigentlichen App (siehe maintenance.py + Toggle oben). ----
     if maintenance.is_maintenance_mode() and not user["is_admin"]:
-        st.markdown("<div style='height: 12vh;'></div>", unsafe_allow_html=True)
-        col_l, col_mid, col_r = st.columns([1, 1.4, 1])
-        with col_mid:
-            st.markdown(
-                "<div style='text-align:center; font-size:2.4rem;'>🚧</div>",
-                unsafe_allow_html=True,
-            )
-            st.markdown(
-                "<h3 style='text-align:center; margin-top:0;'>Seite ist gerade in Wartungsarbeit</h3>"
-                "<p style='text-align:center; color:#a2a4bd;'>"
-                "Wir basteln gerade an der Tauschbörse. Schau in Kürze wieder vorbei!</p>",
-                unsafe_allow_html=True,
-            )
+        _render_maintenance_page(show_admin_login=True)
         return False
 
     return True
