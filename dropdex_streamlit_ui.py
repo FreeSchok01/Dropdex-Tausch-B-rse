@@ -45,7 +45,30 @@ def _build_html(user: dict[str, Any]) -> str:
     original_api = "async function api(url,opts={}){const r=await fetch(url,opts);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}"
     bridge_api = r"""
 const __ddxPending = new Map();
+const __ddxQueue = [];
 let __ddxNextRequest = 0;
+let __ddxInFlight = false;
+
+function __ddxPump() {
+  if (__ddxInFlight || !__ddxQueue.length) return;
+  const item = __ddxQueue.shift();
+  __ddxInFlight = true;
+  const timer = setTimeout(() => {
+    __ddxPending.delete(item.id);
+    __ddxInFlight = false;
+    item.reject(new Error('Zeitüberschreitung bei der Cloud-Anfrage: ' + item.url));
+    __ddxPump();
+  }, 90000);
+  __ddxPending.set(item.id, {
+    resolve: value => { clearTimeout(timer); __ddxInFlight = false; item.resolve(value); __ddxPump(); },
+    reject: error => { clearTimeout(timer); __ddxInFlight = false; item.reject(error); __ddxPump(); }
+  });
+  window.parent.postMessage({
+    type: 'dropdex:api-request',
+    request: { id: item.id, url: item.url, method: item.method, body: item.body }
+  }, '*');
+}
+
 window.addEventListener('message', event => {
   const d = event.data || {};
   if (d.type !== 'dropdex-api-responses' || !Array.isArray(d.responses)) return;
@@ -55,8 +78,10 @@ window.addEventListener('message', event => {
     __ddxPending.delete(response.id);
     if (!response.ok) pending.reject(new Error(response.error || 'Cloud-Anfrage fehlgeschlagen'));
     else pending.resolve(response.data);
+    break; // Exactly one request is in flight; pump starts the next one.
   }
 });
+
 async function api(url, opts={}) {
   const id = 'ddx_' + Date.now().toString(36) + '_' + (++__ddxNextRequest).toString(36);
   let body = null;
@@ -64,43 +89,14 @@ async function api(url, opts={}) {
     try { body = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body; }
     catch (_) { body = opts.body; }
   }
-  const promise = new Promise((resolve,reject) => {
-    const timer = setTimeout(() => {
-      __ddxPending.delete(id);
-      reject(new Error('Zeitüberschreitung bei der Cloud-Anfrage.'));
-    }, 90000);
-    __ddxPending.set(id, {
-      resolve: value => { clearTimeout(timer); resolve(value); },
-      reject: error => { clearTimeout(timer); reject(error); }
+  return new Promise((resolve, reject) => {
+    __ddxQueue.push({
+      id, url: String(url),
+      method: String(opts.method || 'GET').toUpperCase(),
+      body, resolve, reject
     });
+    __ddxPump();
   });
-  window.parent.postMessage({
-    type: 'dropdex:api-request',
-    request: { id, url: String(url), method: String(opts.method || 'GET').toUpperCase(), body }
-  }, '*');
-  return promise;
-}
-async function downloadApi(url) {
-  try {
-    const item = await api(url);
-    if (!item || !item.__download || !item.base64) {
-      if (item && item.error) throw new Error(item.error);
-      throw new Error('Der Download konnte nicht vorbereitet werden.');
-    }
-    const binary = atob(item.base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i=0;i<binary.length;i++) bytes[i] = binary.charCodeAt(i);
-    const blob = new Blob([bytes], {type:item.content_type || 'application/octet-stream'});
-    const objectUrl = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = objectUrl; link.download = item.filename || 'dropdex-export';
-    document.body.appendChild(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-    return true;
-  } catch (error) {
-    alert('Download fehlgeschlagen: ' + (error?.message || error));
-    return false;
-  }
 }
 """
     if original_api not in html:
