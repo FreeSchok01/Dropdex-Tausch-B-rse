@@ -28,6 +28,63 @@ jobs:
           import dropdex_archive
           import dropdex_cloud_store
           import dropdex_cloud_core
+
+          # Verify that newly discovered decks are durably upserted without
+          # requiring the full catalogue scan to finish.
+          class MemoryDocument:
+              def __init__(self, client, collection, key):
+                  self.client, self.collection, self.key = client, collection, key
+              def set(self, value, merge=False):
+                  bucket = self.client.data.setdefault(self.collection, {})
+                  if merge:
+                      bucket.setdefault(self.key, {}).update(value)
+                  else:
+                      bucket[self.key] = dict(value)
+
+          class MemoryCollection:
+              def __init__(self, client, name):
+                  self.client, self.name = client, name
+              def document(self, key):
+                  return MemoryDocument(self.client, self.name, key)
+
+          class MemoryBatch:
+              def __init__(self):
+                  self.operations = []
+              def set(self, ref, value, merge=False):
+                  self.operations.append((ref, value, merge))
+              def commit(self):
+                  for ref, value, merge in self.operations:
+                      ref.set(value, merge=merge)
+                  self.operations.clear()
+
+          class MemoryFirestore:
+              def __init__(self):
+                  self.data = {}
+              def collection(self, name):
+                  return MemoryCollection(self, name)
+              def batch(self):
+                  return MemoryBatch()
+
+          original_store_client = dropdex_cloud_store._client
+          try:
+              fake_firestore = MemoryFirestore()
+              dropdex_cloud_store._client = lambda: fake_firestore
+              saved_decks = dropdex_cloud_store.save_catalog_deck_checkpoints([{
+                  "id": "test-internal-deck", "site_deck_id": "test-site-deck",
+                  "name": "Persistenz-Test", "cards": [{"id": "must-not-be-embedded"}],
+              }])
+              deck_collection = fake_firestore.data.get("dropdex_cloud_catalog_decks", {})
+              assert saved_decks == 1 and len(deck_collection) == 1, "Deck checkpoint did not write to Firestore"
+              persisted_deck = next(iter(deck_collection.values()))
+              assert persisted_deck["site_deck_id"] == "test-site-deck", "Deck identity was not persisted"
+              assert "cards" not in persisted_deck, "Deck checkpoint must keep card records in their separate collection"
+              dropdex_cloud_store.save_catalog_deck_checkpoints([{
+                  "id": "test-internal-deck", "site_deck_id": "test-site-deck",
+                  "name": "Persistenz-Test", "is_event": True,
+              }])
+              assert next(iter(deck_collection.values()))["is_event"] is True, "Deck checkpoint did not merge later metadata"
+          finally:
+              dropdex_cloud_store._client = original_store_client
           import dropdex_cloud_core as core
           from dropdex_streamlit_ui import _build_html, _dispatch_api
 
