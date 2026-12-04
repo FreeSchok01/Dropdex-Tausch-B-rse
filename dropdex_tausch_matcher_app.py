@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Dropdex P2P Tausch-Matcher
-==========================
-Vergleicht zwei Dropdex-Profile und zeigt, welche Duplikate (>= 2 Stück) der eine hat,
-die dem anderen komplett fehlen (0 Stück).
+Dropdex Online-Tauschbörse & Kartenarchiv
+=========================================
+Streamlit-Webanwendung für Dropdex mit Twitch-Anmeldung und Firestore-Datenhaltung.
+
+Enthalten sind die bestehende Community-Tauschbörse sowie das neue öffentliche
+Kartenarchiv: Kartenbilder, Suche nach Kartennamen und Filter für fehlende,
+vorhandene Karten und Dubletten. Der öffentliche Katalog wird dauerhaft in
+Firestore gespeichert, damit er Streamlit-Cloud-Neustarts übersteht.
 
 Warum die alte Version fehlschlug:
   dropdex.de nutzt den Next.js *App Router*. Der hat KEIN `__NEXT_DATA__`-Script mehr.
@@ -20,7 +24,7 @@ Fallbacks (falls das automatische Laden mal blockiert wird):
   - Seitentext aus dem Browser kopieren und einfügen
   - Seite speichern (Strg+S) und die .html-Datei hochladen
 
-Benötigt:  pip install streamlit requests pandas
+Benötigt:  pip install streamlit requests pandas firebase-admin beautifulsoup4
 """
 
 import hmac
