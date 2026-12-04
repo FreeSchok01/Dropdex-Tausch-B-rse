@@ -9219,7 +9219,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.send_bytes(("<h2>Twitch-Login abgebrochen</h2><p>" + escape(error_param) + "</p><a href='/'>Zurück zu Dropdex</a>").encode("utf-8"), "text/html; charset=utf-8", 400)
             return
         if not code or not twitch_auth or not twitch_auth.verify_state(state):
-            self.send_bytes(b"<h2>Login fehlgeschlagen</h2><p>Der Login-Versuch ist ungültig oder abgelaufen.</p><a href='/'>Erneut versuchen</a>", "text/html; charset=utf-8", 400)
+            self.send_bytes("<h2>Login fehlgeschlagen</h2><p>Der Login-Versuch ist ungültig oder abgelaufen.</p><a href='/'>Erneut versuchen</a>".encode("utf-8"), "text/html; charset=utf-8", 400)
             return
         access_token = twitch_auth.exchange_code_for_token(code)
         twitch_user = twitch_auth.get_twitch_user(access_token) if access_token else None
