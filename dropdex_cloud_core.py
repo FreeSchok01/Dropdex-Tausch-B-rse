@@ -3230,6 +3230,7 @@ SEARCH_SETTINGS_DEFAULT: dict[str, Any] = {
     "user_source_home": False,
     "user_profile_crawl": False,
     "user_collections": False,
+    "auto_search_enabled": False,
 }
 SEARCH_SETTINGS: dict[str, Any] = dict(SEARCH_SETTINGS_DEFAULT)
 
@@ -6007,6 +6008,212 @@ def queue_all_user_collections() -> tuple[int, str]:
     if started:
         return added, f"{added} Sammlungen wurden zur Prüfung vorgemerkt. {message}"
     return added, f"{added} Sammlungen wurden zur Prüfung vorgemerkt. {message}"
+
+
+# ---------------------------------------------------------------------------
+# Persistenter Automatikmodus für den vollständigen öffentlichen Dropdex-Abgleich.
+# Der Schalter liegt in den Firestore-Suchsettings und wird nach einem Neustart
+# erneut erkannt. Die Arbeit läuft nur, solange der Streamlit-Cloud-Prozess wach ist.
+# ---------------------------------------------------------------------------
+AUTO_SEARCH_POLL_SECONDS = 25.0
+AUTO_SEARCH_CATALOG_INTERVAL_SECONDS = 6 * 60 * 60
+AUTO_SEARCH_RETRY_SECONDS = 300.0
+_AUTO_SEARCH_LOCK = threading.RLock()
+_AUTO_SEARCH_CYCLE_LOCK = threading.Lock()
+_AUTO_SEARCH_THREAD: threading.Thread | None = None
+_AUTO_SEARCH_FORCE_CATALOG = threading.Event()
+_AUTO_SEARCH_LAST_CATALOG_ATTEMPT = 0.0
+_AUTO_SEARCH_LAST_USER_ATTEMPT = 0.0
+_AUTO_SEARCH_LAST_COLLECTION_ATTEMPT = 0.0
+
+
+def auto_search_status() -> dict[str, Any]:
+    settings = load_search_settings()
+    with STATE_LOCK:
+        catalog_running = bool(STATE.get("running"))
+        catalog_status = clean_text(STATE.get("status") or "Bereit")
+        catalog_message = clean_text(STATE.get("message") or "")
+        last_sync = STATE.get("last_sync")
+        catalog_error = clean_text(STATE.get("error") or "")
+    with USER_LOCK:
+        user_running = bool(USER_STATE.get("is_scraping"))
+        user_count = len(USER_STATE.get("found_users", {}))
+        user_error = clean_text(USER_STATE.get("last_error") or "")
+    with COLLECTION_SCRAPER_LOCK:
+        collection_running = bool(COLLECTION_SCRAPER_STATE.get("is_running"))
+        collection_queue = safe_int(COLLECTION_SCRAPER_STATE.get("queue_size"))
+        collection_message = clean_text(COLLECTION_SCRAPER_STATE.get("message") or "")
+        collection_error = clean_text(COLLECTION_SCRAPER_STATE.get("last_error") or "")
+    task_state = SCRAPER_TASK_MANAGER.snapshot()
+    return {
+        "enabled": bool(settings.get("auto_search_enabled")),
+        "settings": settings,
+        "playwright_available": async_playwright is not None,
+        "catalog_running": catalog_running,
+        "catalog_status": catalog_status,
+        "catalog_message": catalog_message,
+        "catalog_error": catalog_error,
+        "last_sync": last_sync,
+        "user_running": user_running,
+        "user_count": user_count,
+        "user_error": user_error,
+        "collections_running": collection_running,
+        "collection_queue": collection_queue,
+        "collection_message": collection_message,
+        "collection_error": collection_error,
+        "paused": bool(task_state.get("paused")),
+        "active_requests": safe_int(task_state.get("active")),
+        "queued_requests": safe_int(task_state.get("persistent_pending")),
+        "catalog_interval_hours": AUTO_SEARCH_CATALOG_INTERVAL_SECONDS // 3600,
+    }
+
+
+def _auto_catalog_is_due(force: bool = False) -> bool:
+    with STATE_LOCK:
+        if STATE.get("running"):
+            return False
+        last_sync = STATE.get("last_sync")
+    if force:
+        return True
+    if not last_sync:
+        try:
+            last_sync = read_db_snapshot().get("last_sync")
+        except Exception:
+            last_sync = None
+    if not last_sync:
+        return True
+    try:
+        stamp = datetime.fromisoformat(str(last_sync).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.astimezone()
+        age = (datetime.now().astimezone() - stamp.astimezone()).total_seconds()
+        return age >= AUTO_SEARCH_CATALOG_INTERVAL_SECONDS
+    except Exception:
+        return True
+
+
+def _auto_search_cycle() -> None:
+    global _AUTO_SEARCH_LAST_CATALOG_ATTEMPT
+    global _AUTO_SEARCH_LAST_USER_ATTEMPT
+    global _AUTO_SEARCH_LAST_COLLECTION_ATTEMPT
+
+    if not _AUTO_SEARCH_CYCLE_LOCK.acquire(blocking=False):
+        return
+    try:
+        settings = load_search_settings()
+        if not settings.get("auto_search_enabled"):
+            _AUTO_SEARCH_FORCE_CATALOG.clear()
+            return
+        if SCRAPER_TASK_MANAGER.snapshot().get("paused"):
+            return
+
+        now = time.monotonic()
+        force_catalog = _AUTO_SEARCH_FORCE_CATALOG.is_set()
+        _AUTO_SEARCH_FORCE_CATALOG.clear()
+
+        catalog_selected = any(settings.get(key) for key in ("regular_decks", "event_decks", "streamer_profiles"))
+        if (catalog_selected and now - _AUTO_SEARCH_LAST_CATALOG_ATTEMPT >= AUTO_SEARCH_RETRY_SECONDS
+                and _auto_catalog_is_due(force=force_catalog)):
+            _AUTO_SEARCH_LAST_CATALOG_ATTEMPT = now
+            if start_sync(settings):
+                logging.info("Automatik-Suche: Kataloglauf wurde gestartet.")
+
+        if settings.get("user_finder"):
+            with USER_LOCK:
+                user_running = bool(USER_STATE.get("is_scraping"))
+            if not user_running and now - _AUTO_SEARCH_LAST_USER_ATTEMPT >= AUTO_SEARCH_RETRY_SECONDS:
+                _AUTO_SEARCH_LAST_USER_ATTEMPT = now
+                started, message = start_user_scraper()
+                if started:
+                    logging.info("Automatik-Suche: User-Finder gestartet.")
+                elif "läuft bereits" not in message.casefold():
+                    logging.warning("Automatik-Suche: User-Finder konnte nicht starten: %s", message)
+
+        if settings.get("user_collections"):
+            with USER_LOCK:
+                known_users = len(USER_STATE.get("found_users", {}))
+            with COLLECTION_SCRAPER_LOCK:
+                collection_running = bool(COLLECTION_SCRAPER_STATE.get("is_running"))
+            if known_users and not collection_running and now - _AUTO_SEARCH_LAST_COLLECTION_ATTEMPT >= AUTO_SEARCH_RETRY_SECONDS:
+                _AUTO_SEARCH_LAST_COLLECTION_ATTEMPT = now
+                started, message = start_collection_scraper()
+                if started:
+                    logging.info("Automatik-Suche: Sammlungs-Finder gestartet.")
+                elif "läuft bereits" not in message.casefold():
+                    logging.warning("Automatik-Suche: Sammlungs-Finder konnte nicht starten: %s", message)
+    except Exception:
+        logging.exception("Automatik-Suche: Steuerungszyklus fehlgeschlagen")
+    finally:
+        _AUTO_SEARCH_CYCLE_LOCK.release()
+
+
+def _auto_search_supervisor_main() -> None:
+    while True:
+        try:
+            _auto_search_cycle()
+        except Exception:
+            logging.exception("Automatik-Suche: Supervisor fehlgeschlagen")
+        time.sleep(AUTO_SEARCH_POLL_SECONDS)
+
+
+def ensure_auto_search_supervisor() -> bool:
+    global _AUTO_SEARCH_THREAD
+    with _AUTO_SEARCH_LOCK:
+        if _AUTO_SEARCH_THREAD is not None and _AUTO_SEARCH_THREAD.is_alive():
+            return True
+        if not load_search_settings().get("auto_search_enabled"):
+            return False
+        thread = threading.Thread(
+            target=_auto_search_supervisor_main,
+            daemon=True,
+            name="DropdexAutoSearch",
+        )
+        _AUTO_SEARCH_THREAD = thread
+        thread.start()
+        return True
+
+
+def set_auto_search_enabled(enabled: bool) -> dict[str, Any]:
+    settings = load_search_settings()
+    if enabled:
+        for key in (
+            "regular_decks", "event_decks", "streamer_profiles",
+            "user_finder", "user_source_stats", "user_source_leaderboard",
+            "user_source_home", "user_profile_crawl", "user_collections",
+        ):
+            settings[key] = True
+        settings["auto_search_enabled"] = True
+        saved = save_search_settings(settings)
+        SCRAPER_TASK_MANAGER.resume_all()
+        _AUTO_SEARCH_FORCE_CATALOG.set()
+        ensure_auto_search_supervisor()
+        _auto_search_cycle()
+        status = auto_search_status()
+        message = "Automatik ist aktiv: Katalog, neue User und bekannte Sammlungen werden automatisch geprüft."
+        if not status["playwright_available"]:
+            message += " Playwright fehlt in der Cloud-Umgebung; User- und Sammlungs-Finder können erst nach Installation starten."
+        return {"ok": True, "enabled": True, "settings": saved, "status": status, "message": message}
+
+    settings["auto_search_enabled"] = False
+    saved = save_search_settings(settings)
+    _AUTO_SEARCH_FORCE_CATALOG.clear()
+    try:
+        stop_user_scraper()
+    except Exception:
+        logging.exception("User-Finder konnte beim Ausschalten nicht gestoppt werden")
+    try:
+        stop_collection_scraper()
+    except Exception:
+        logging.exception("Sammlungs-Finder konnte beim Ausschalten nicht gestoppt werden")
+    status = auto_search_status()
+    return {
+        "ok": True,
+        "enabled": False,
+        "settings": saved,
+        "status": status,
+        "message": "Automatik ist ausgeschaltet. Laufende Katalogseite darf fertig werden; es werden keine neuen automatischen Läufe gestartet.",
+    }
+
 
 
 async def run_user_scraper() -> None:
