@@ -37,11 +37,59 @@ def _download(filename: str, content_type: str, raw: bytes) -> dict[str, Any]:
 
 def _build_html(user: dict[str, Any]) -> str:
     global _HTML_CACHE, _HTML_CACHE_USER_VERSION
-    user_version = str(user.get("twitch_id") or user.get("id") or "")
+    user_version = "|".join(str(value or "") for value in (
+        user.get("twitch_id") or user.get("id") or "",
+        user.get("twitch_username") or "",
+        bool(user.get("is_admin")), bool(user.get("is_supporter")),
+        bool(user.get("is_approved")), bool(user.get("is_banned")),
+        user.get("profile_image_url") or "",
+    ))
     if _HTML_CACHE is not None and _HTML_CACHE_USER_VERSION == user_version:
         return _HTML_CACHE
 
     html = core.build_html()
+    # Das umgebettete UI vertraut dem bereits serverseitig geprüften Streamlit-Konto.
+    # Ein zweites Login-Overlay mit eigener API-Anfrage könnte bei langsamer Queue die
+    # ganze Oberfläche verdecken; Rollen und Freigabe kommen daher direkt vom Server.
+    server_user = {
+        "id": user.get("id"),
+        "twitch_id": user.get("twitch_id"),
+        "twitch_username": user.get("twitch_username") or "",
+        "profile_image_url": user.get("profile_image_url") or "",
+        "is_admin": bool(user.get("is_admin")),
+        "is_supporter": bool(user.get("is_supporter")),
+        "is_approved": bool(user.get("is_approved")),
+        "is_banned": bool(user.get("is_banned")),
+    }
+    server_user_json = json.dumps(server_user, ensure_ascii=True).replace("<", "\\\\u003c").replace(">", "\\\\u003e").replace("&", "\\\\u0026")
+    auth_call = "window.refreshDropdexAuth(false);"
+    auth_bootstrap = (
+        "const __dropdexServerAuthBootstrap = " + server_user_json + ";"
+        "window.__dropdexAuthReady = true;"
+        "window.__dropdexAuthApproved = true;"
+        "window.__dropdexCurrentUser = __dropdexServerAuthBootstrap;"
+        "window.__dropdexIsAdmin = !!__dropdexServerAuthBootstrap.is_admin;"
+        "window.__dropdexIsModerator = !!(__dropdexServerAuthBootstrap.is_admin || __dropdexServerAuthBootstrap.is_supporter);"
+        "gate.hidden = true;"
+        "login.hidden = true;"
+        "retry.hidden = true;"
+        "logout.hidden = false;"
+        "userBox.hidden = false;"
+        "userBox.innerHTML = (__dropdexServerAuthBootstrap.profile_image_url ? '<img src=\\'' + esc(__dropdexServerAuthBootstrap.profile_image_url) + '\\'>' : '<span style=\\\"font-size:30px\\\">👤</span>') + '<b>' + esc(__dropdexServerAuthBootstrap.twitch_username || 'Twitch-Nutzer') + '</b>';"
+        "const adminTabs = ['account-access','admin-users','admin-monitor','admin-backup'];"
+        "for (const tab of adminTabs) { const b = document.querySelector('.nav button[data-tab=\\\"' + tab + '\\\"]'); if (b) b.style.display = (tab === 'account-access' ? window.__dropdexIsModerator : window.__dropdexIsAdmin) ? '' : 'none'; }"
+        "const adminLabel = $('adminNavLabel'); if (adminLabel) adminLabel.style.display = (window.__dropdexIsAdmin || window.__dropdexIsModerator) ? '' : 'none';"
+        "const supportLabel = $('supportNavLabel'); if (supportLabel) supportLabel.style.display = '';"
+        "['supportDiagnosticsLogPanel','supportDiagnosticsTicketsPanel','supportDiagnosticsRefresh','supportDiagnosticsExport'].forEach(function(id) { const el = $(id); if (el) el.style.display = window.__dropdexIsModerator ? '' : 'none'; });"
+        "const mass = $('massRevokePanel'); if (mass) mass.style.display = window.__dropdexIsAdmin ? '' : 'none';"
+        "const topActions = document.querySelector('.top .actions');"
+        "if (topActions && !$('ddxAccountChip')) { const chip = document.createElement('span'); chip.id = 'ddxAccountChip'; chip.className = 'ddx-account-chip'; chip.textContent = (__dropdexServerAuthBootstrap.is_admin ? '🛡️ Admin' : (__dropdexServerAuthBootstrap.is_supporter ? '🧡 Support' : '👤 ' + (__dropdexServerAuthBootstrap.twitch_username || 'Konto'))); const b = document.createElement('button'); b.textContent = 'Abmelden'; b.addEventListener('click', function() { logout.click(); }); chip.appendChild(b); topActions.appendChild(chip); }"
+        "if (new URLSearchParams(location.search).has('auth')) history.replaceState({}, '', location.pathname);"
+        "window.refreshDropdexAuth = async function() { return true; };"
+    )
+    if auth_call not in html:
+        raise RuntimeError("Das eingebettete doppelte Login-Gate wurde nicht gefunden.")
+    html = html.replace(auth_call, auth_bootstrap, 1)
 
     # Epischer Aufbau der Dropdex-Oberfläche direkt nach erfolgreichem Login.
     # Der Cloud-UI-Renderer wird erst nach dem serverseitig bestätigten Twitch-Login
