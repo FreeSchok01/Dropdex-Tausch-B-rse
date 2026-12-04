@@ -17,6 +17,7 @@ import streamlit.components.v1 as components
 
 import dropdex_cloud_core as core
 import dropdex_cloud_store as cloud_store
+import maintenance
 
 _COMPONENT_DIR = Path(__file__).resolve().parent / "dropdex_component"
 _dropdex_component = components.declare_component("dropdex_full_cloud_ui", path=str(_COMPONENT_DIR))
@@ -572,6 +573,9 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
                 return {"ok": True, "data": core.group_trade_compare([x.strip() for x in raw_ids.split(",") if x.strip()])}
             if path == "/api/search/settings":
                 return {"ok": True, "data": {"settings": core.load_search_settings(), "autostart": False}}
+            if path == "/api/admin/maintenance":
+                _admin_required(user)
+                return {"ok": True, "data": {"enabled": maintenance.is_maintenance_mode()}}
             if path == "/api/admin/auto-search":
                 _admin_required(user)
                 return {"ok": True, "data": core.auto_search_status()}
@@ -703,6 +707,13 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
             return {"ok": True, "data": core.SCRAPER_TASK_MANAGER.pause_all()}
         if path == "/api/scrapers/resume":
             return {"ok": True, "data": core.SCRAPER_TASK_MANAGER.resume_all()}
+        if path == "/api/admin/maintenance":
+            _admin_required(user)
+            enabled = bool(body.get("enabled"))
+            maintenance.set_maintenance_mode(enabled)
+            message = ("Wartungsmodus ist aktiv. Besucher sehen die Wartungsseite; Admins können sich weiterhin anmelden."
+                       if enabled else "Wartungsmodus ist ausgeschaltet. Die TauschBörse ist wieder öffentlich erreichbar.")
+            return {"ok": True, "data": {"enabled": enabled, "message": message}}
         if path == "/api/admin/auto-search":
             return {"ok": True, "data": core.set_auto_search_enabled(bool(body.get("enabled")))}
         if path == "/api/search/settings":
