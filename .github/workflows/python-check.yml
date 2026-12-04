@@ -1,4 +1,4 @@
-name: Python syntax check
+name: Streamlit app checks
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  compile:
+  syntax-and-import:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -15,6 +15,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Check Python syntax
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile Streamlit application and modules
         run: |
-          python -m py_compile app.py dropdex_tausch_matcher_app.py db.py fb.py twitch_auth.py
+          python -m py_compile app.py dropdex_tausch_matcher_app.py auth_ui.py chat.py db.py fb.py maintenance.py match_alerts.py notifications.py offers.py trade_watch.py twitch_auth.py wishlist.py
+      - name: Import smoke test
+        run: python -c "import app; print('Dropdex Streamlit import OK')"
