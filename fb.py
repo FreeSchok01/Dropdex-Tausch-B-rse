@@ -17,30 +17,6 @@ import json
 import os
 from typing import Any, Dict, Optional
 
-def _load_local_env() -> None:
-    """Lädt lokale .env-Werte, damit die Desktop-App Firestore-Secrets findet."""
-    from pathlib import Path
-    env_path = Path(__file__).resolve().with_name(".env")
-    if not env_path.is_file():
-        return
-    try:
-        for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key, value = key.strip(), value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
-                value = value[1:-1]
-            if key and key not in os.environ:
-                os.environ[key] = value
-    except OSError:
-        pass
-
-
-_load_local_env()
-
-
 import firebase_admin
 from firebase_admin import credentials, firestore
 
@@ -63,10 +39,7 @@ def _load_credentials_dict() -> Optional[Dict[str, Any]]:
         return json.loads(raw)
     # 3) Schlüsseldatei
     here = os.path.dirname(os.path.abspath(__file__))
-    configured_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
-    path = configured_path or os.path.join(here, "firebase-key.json")
-    if configured_path and not os.path.isabs(path):
-        path = os.path.join(here, path)
+    path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or os.path.join(here, "firebase-key.json")
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
