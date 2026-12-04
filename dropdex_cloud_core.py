@@ -7874,15 +7874,20 @@ def create_collection_alert(uid: str, card_key: str) -> tuple[bool, str, dict[st
 
 
 def delete_collection_alert(alert_id: str) -> tuple[bool, str]:
+    my_uid = clean_text(get_community_settings().get("my_profile_uid"))
+    if not my_uid:
+        return False, "Bitte zuerst dein eigenes Dropdex-Profil hinterlegen."
     with COMMUNITY_LOCK:
-        rule = next((x for x in COMMUNITY_DATA.setdefault("alerts", []) if x.get("id") == alert_id and x.get("enabled")), None)
+        rule = next((
+            x for x in COMMUNITY_DATA.setdefault("alerts", [])
+            if x.get("id") == alert_id and x.get("uid") == my_uid and x.get("enabled")
+        ), None)
         if not rule:
             return False, "Aktiver Alarm wurde nicht gefunden."
         rule["enabled"] = False
         rule["disabled_at"] = now_iso()
     save_community_data()
     return True, "Alarm wurde deaktiviert."
-
 
 def evaluate_collection_alerts(updated_uid: str) -> None:
     """Erzeugt einmalige lokale Hinweise, wenn ein anderer Streamer eine Wunschkarte doppelt hat."""
@@ -7953,10 +7958,13 @@ def community_alerts() -> dict[str, Any]:
 def mark_alert_read(event_id: str) -> tuple[bool, str]:
     if not event_id:
         return False, "Ungültige Ereignis-ID."
+    my_uid = clean_text(get_community_settings().get("my_profile_uid"))
+    if not my_uid:
+        return False, "Bitte zuerst dein eigenes Dropdex-Profil hinterlegen."
     changed = False
     with COMMUNITY_LOCK:
         for event in COMMUNITY_DATA.setdefault("alert_events", []):
-            if event.get("id") == event_id:
+            if event.get("id") == event_id and event.get("uid") == my_uid:
                 event["read"] = True
                 changed = True
                 break
@@ -7964,7 +7972,6 @@ def mark_alert_read(event_id: str) -> tuple[bool, str]:
         save_community_data()
         return True, "Hinweis als gelesen markiert."
     return False, "Hinweis wurde nicht gefunden."
-
 
 def update_admin_collection_scan(uid: str, state: str, message: str, *, result_status: str | None = None,
                                   started_at: str | None = None, finished_at: str | None = None,
