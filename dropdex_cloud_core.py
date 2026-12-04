@@ -8058,15 +8058,26 @@ def admin_monitor_snapshot() -> dict[str, Any]:
     state = api_state(db)
     try:
         disk = shutil.disk_usage(DATA_DIR)
-        disk_info = {"free_bytes": disk.free, "total_bytes": disk.total}
+        disk_info = {"provider": "Streamlit-Temporärspeicher", "free_bytes": disk.free, "total_bytes": disk.total}
     except Exception:
-        disk_info = {"free_bytes": 0, "total_bytes": 0}
+        disk_info = {"provider": "Streamlit-Temporärspeicher", "free_bytes": 0, "total_bytes": 0}
     files = []
-    for path in (DB_FILE, USER_COLLECTION_FILE, COMMUNITY_FILE, TASK_QUEUE_FILE, SEARCH_INDEX_FILE, USER_CSV_FILE, NEW_USER_CSV_FILE, LOG_FILE):
+    for path in (TASK_QUEUE_FILE, SEARCH_INDEX_FILE, LOG_FILE):
         try:
-            files.append({"name": path.name, "exists": path.exists(), "bytes": path.stat().st_size if path.exists() else 0, "modified": datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds") if path.exists() else None})
+            files.append({
+                "name": path.name, "exists": path.exists(),
+                "bytes": path.stat().st_size if path.exists() else 0,
+                "modified": datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds") if path.exists() else None,
+                "storage": "flüchtiger Streamlit-Cache",
+            })
         except OSError:
-            files.append({"name": path.name, "exists": False, "bytes": 0, "modified": None})
+            files.append({"name": path.name, "exists": False, "bytes": 0, "modified": None, "storage": "flüchtiger Streamlit-Cache"})
+    try:
+        user_count = len(cloud_store.load_scraped_users())
+        backup_count = safe_int(cloud_store.list_backups(100).get("total"))
+        cloud_state = {"provider": "Firestore", "persistent": True, "cards": len(db.get("cards", [])), "decks": len(db.get("decks", [])), "users": user_count, "backups": backup_count}
+    except Exception as exc:
+        cloud_state = {"provider": "Firestore", "persistent": True, "error": clean_text(exc)[:300]}
     with SUPPORT_LOCK:
         ticket_count = len(SUPPORT_TICKETS)
     return {
@@ -8074,12 +8085,15 @@ def admin_monitor_snapshot() -> dict[str, Any]:
         "decks": safe_int(state.get("stored_decks")), "raw_decks": len(db.get("decks", [])),
         "users": len(_known_user_map()), "collections": user_collection_stats(),
         "catalog": state, "user_scraper": user_scraper_status(), "collection_scraper": collection_scraper_status(),
-        "files": files, "disk": disk_info, "support_tickets": ticket_count,
+        "files": files, "disk": disk_info, "storage": cloud_state, "support_tickets": ticket_count,
         "task_manager": SCRAPER_TASK_MANAGER.snapshot(),
         "log_tail": _tail_text_file(LOG_FILE, 70),
-        "threads": {"user_scraper": bool(USER_STATE.get("is_scraping")), "collection_scraper": bool(COLLECTION_SCRAPER_STATE.get("is_running")), "catalog_sync": bool(STATE.get("running"))},
+        "threads": {
+            "user_scraper": bool(USER_STATE.get("is_scraping")),
+            "collection_scraper": bool(COLLECTION_SCRAPER_STATE.get("is_running")),
+            "catalog_sync": bool(STATE.get("running")),
+        },
     }
-
 
 def _backup_source_files() -> list[Path]:
     candidates = [DB_FILE, USER_COLLECTION_FILE, COMMUNITY_FILE, TASK_QUEUE_FILE, SUPPORT_TICKETS_FILE, USER_CSV_FILE, NEW_USER_CSV_FILE, LOG_FILE]
@@ -8248,63 +8262,60 @@ def schedule_search_index_rebuild(delay: float = 15.0) -> None:
 
 
 def database_integrity_check() -> dict[str, Any]:
-    """Prüft JSON-Syntax, eindeutige IDs und lokale Sammlungsreferenzen."""
-    try:
-        rebuild_search_index()
-    except Exception:
-        logging.exception("SQLite-Suchindex konnte vor der Integritätsprüfung nicht aktualisiert werden")
+    """Prüft den dauerhaften Firestore-Katalog, Sammlungen, Community-Daten und Suchindex."""
     issues: list[str] = []
     checks: list[dict[str, Any]] = []
-    parsed: dict[str, Any] = {}
-    paths = {
-        "kartenarchiv": DB_FILE, "profil_sammlungen": USER_COLLECTION_FILE,
-        "community": COMMUNITY_FILE, "support": SUPPORT_TICKETS_FILE,
-    }
-    for label, path in paths.items():
-        if not path.exists():
-            checks.append({"name": label, "status": "nicht vorhanden", "records": 0})
-            continue
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            parsed[label] = raw
-            count = len(raw.get("cards", [])) + len(raw.get("decks", [])) if label == "kartenarchiv" and isinstance(raw, dict) else (len(raw.get("users", {})) if label == "profil_sammlungen" and isinstance(raw, dict) else (len(raw) if isinstance(raw, (list, dict)) else 0))
-            checks.append({"name": label, "status": "OK", "records": count, "bytes": path.stat().st_size})
-        except Exception as exc:
-            issues.append(f"{path.name}: JSON-Fehler: {exc}")
-            checks.append({"name": label, "status": "Fehler", "records": 0})
-    db = parsed.get("kartenarchiv")
-    if isinstance(db, dict):
-        # load_db() liefert den nach starken IDs/Assets/Bild-Fingerprints normalisierten Stand.
-        normalized_db = load_db()
+    checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        raw_db = cloud_store.load_catalog_db()
+        if not isinstance(raw_db, dict):
+            raise ValueError("Firestore-Katalog lieferte kein gültiges Objekt.")
+        normalized_db, changed = normalize_archive_db(raw_db)
+        if changed:
+            create_local_backup()
+            cloud_store.save_catalog_db(normalized_db, raw_db)
         cards = normalized_db.get("cards", []) if isinstance(normalized_db.get("cards"), list) else []
         decks = normalized_db.get("decks", []) if isinstance(normalized_db.get("decks"), list) else []
-        raw_cards = db.get("cards", []) if isinstance(db.get("cards"), list) else []
         expected = safe_int(normalized_db.get("expected_global_cards"))
         card_counts = catalog_card_counts(normalized_db)
-        catalog_cards = card_counts["catalog_cards"] if ((normalized_db.get("stats") or {}).get("catalog_primary_deck_ids") or (normalized_db.get("stats") or {}).get("collection_catalog_ids")) else len(cards)
+        stats = normalized_db.get("stats", {}) if isinstance(normalized_db.get("stats"), dict) else {}
+        catalog_cards = card_counts["catalog_cards"] if (stats.get("catalog_primary_deck_ids") or stats.get("collection_catalog_ids")) else len(cards)
         candidate_report = card_same_name_duplicate_candidates(cards, limit=100)
+
         if expected and catalog_cards > expected:
             issues.append(
-                f"Katalogkarten über Soll: {catalog_cards} eindeutig zugeordnet gegenüber {expected} global erwarteten Dropdex-Karten ({catalog_cards-expected} über Soll). Zusätzlich bleiben {card_counts['unassigned_cards']} Karten-Datensätze ohne aktive Deck-Zuordnung im Archiv und zählen nicht zur Katalog-Abdeckung."
+                f"Katalogkarten über Soll: {catalog_cards} eindeutig zugeordnet gegenüber {expected} global erwarteten Dropdex-Karten ({catalog_cards-expected} über Soll). Zusätzlich bleiben {card_counts['unassigned_cards']} Datensätze ohne aktive Deck-Zuordnung."
             )
         elif card_counts["unassigned_cards"]:
             issues.append(
-                f"{card_counts['unassigned_cards']} Karten-Datensätze haben keine Zuordnung zu einem aktuell bekannten Katalogdeck. Sie bleiben erhalten, zählen aber nicht zur Katalog-Abdeckung."
+                f"{card_counts['unassigned_cards']} Karten-Datensätze haben keine Zuordnung zu einem aktuell bekannten Katalogdeck. Sie bleiben im Archiv erhalten."
             )
         if candidate_report["groups"]:
             issues.append(
-                f"{candidate_report['groups']} gleichnamige/gleich seltene Kandidatengruppen mit {candidate_report['possible_excess_records']} möglichen Mehrfacheinträgen gefunden. Diese sind nur Verdachtsfälle und werden nicht automatisch zusammengeführt."
+                f"{candidate_report['groups']} gleichnamige/gleich seltene Kandidatengruppen mit {candidate_report['possible_excess_records']} möglichen Mehrfacheinträgen gefunden. Das sind Verdachtsfälle, keine automatischen Löschkandidaten."
             )
-        checks.append({"name": "globale_karten", "status": "über Soll" if expected and catalog_cards > expected else "OK", "records": catalog_cards, "expected": expected, "raw_records": len(raw_cards), "unassigned": card_counts["unassigned_cards"]})
-        checks.append({"name": "moegliche_kartenduplikate", "status": "manuelle Prüfung" if candidate_report["groups"] else "keine Kandidaten", "records": candidate_report["possible_excess_records"], "groups": candidate_report["groups"]})
-        card_ids = [clean_text(c.get("id")) for c in cards if isinstance(c, dict) and c.get("id")]
-        deck_sites = [extract_site_deck_id(d) for d in decks if isinstance(d, dict)]
+
+        checks.append({
+            "name": "firestore_kartenarchiv",
+            "status": "über Soll" if expected and catalog_cards > expected else "OK",
+            "records": catalog_cards, "expected": expected,
+            "raw_records": len(cards), "unassigned": card_counts["unassigned_cards"],
+        })
+        checks.append({
+            "name": "moegliche_kartenduplikate",
+            "status": "manuelle Prüfung" if candidate_report["groups"] else "keine Kandidaten",
+            "records": candidate_report["possible_excess_records"],
+            "groups": candidate_report["groups"],
+        })
+
+        card_ids = [clean_text(card.get("id")) for card in cards if isinstance(card, dict) and card.get("id")]
+        deck_sites = [extract_site_deck_id(deck) for deck in decks if isinstance(deck, dict)]
         if len(card_ids) != len(set(card_ids)):
             issues.append(f"Kartenarchiv enthält {len(card_ids)-len(set(card_ids))} doppelte Karten-IDs.")
-        real_deck_sites = [value for value in deck_sites if value]
+        real_deck_sites = [site_id for site_id in deck_sites if site_id]
         if len(real_deck_sites) != len(set(real_deck_sites)):
             issues.append(f"Kartenarchiv enthält {len(real_deck_sites)-len(set(real_deck_sites))} doppelte kanonische Deck-IDs.")
-        known_deck_ids = {clean_text(d.get("id")) for d in decks if isinstance(d, dict)}
+        known_deck_ids = {clean_text(deck.get("id")) for deck in decks if isinstance(deck, dict)}
         missing_refs = 0
         for card in cards:
             if not isinstance(card, dict):
@@ -8314,11 +8325,40 @@ def database_integrity_check() -> dict[str, Any]:
                     missing_refs += 1
         if missing_refs:
             issues.append(f"{missing_refs} Karten-Deck-Verknüpfungen zeigen auf nicht vorhandene Deck-Datensätze.")
-    collections = parsed.get("profil_sammlungen")
-    if isinstance(collections, dict) and not isinstance(collections.get("users", {}), dict):
-        issues.append("Die Profil-Sammlungsdatei enthält kein gültiges users-Objekt.")
+        checks.append({"name": "deck_verknuepfungen", "status": "Fehler" if missing_refs else "OK", "broken_refs": missing_refs, "decks": len(decks)})
+
+        # Refresh the in-process snapshot so monitoring and the visible catalogue agree.
+        save_db(normalized_db)
+    except Exception as exc:
+        logging.exception("Firestore-Kartenarchiv-Integritätsprüfung fehlgeschlagen")
+        issues.append("Firestore-Kartenarchiv konnte nicht geprüft werden: " + clean_text(exc)[:300])
+        checks.append({"name": "firestore_kartenarchiv", "status": "Fehler", "records": 0})
+
+    try:
+        collections = cloud_store.load_all_user_collections()
+        checks.append({"name": "firestore_profil_sammlungen", "status": "OK", "records": len(collections)})
+    except Exception as exc:
+        issues.append("Firestore-Profil-Sammlungen konnten nicht geprüft werden: " + clean_text(exc)[:300])
+        checks.append({"name": "firestore_profil_sammlungen", "status": "Fehler", "records": 0})
+
+    try:
+        community = cloud_store.load_community()
+        community_count = sum(len(value) if isinstance(value, (list, dict)) else 0 for key, value in community.items() if key != "version")
+        checks.append({"name": "firestore_community", "status": "OK", "records": community_count})
+    except Exception as exc:
+        issues.append("Firestore-Community-Daten konnten nicht geprüft werden: " + clean_text(exc)[:300])
+        checks.append({"name": "firestore_community", "status": "Fehler", "records": 0})
+
+    try:
+        tickets = cloud_store.load_support_tickets(1000)
+        checks.append({"name": "firestore_support", "status": "OK", "records": len(tickets)})
+    except Exception as exc:
+        issues.append("Firestore-Supporttickets konnten nicht geprüft werden: " + clean_text(exc)[:300])
+        checks.append({"name": "firestore_support", "status": "Fehler", "records": 0})
+
     if SEARCH_INDEX_FILE.exists():
         try:
+            rebuild_search_index()
             connection = sqlite3.connect(f"file:{SEARCH_INDEX_FILE.as_posix()}?mode=ro", uri=True, timeout=5)
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             index_cards = connection.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
@@ -8331,9 +8371,12 @@ def database_integrity_check() -> dict[str, Any]:
             issues.append(f"SQLite-Suchindex konnte nicht geprüft werden: {exc}")
             checks.append({"name": "sqlite_suchindex", "status": "Fehler", "records": 0})
     else:
-        checks.append({"name": "sqlite_suchindex", "status": "wird beim App-Start erstellt", "records": 0})
-    return {"ok": not issues, "issues": issues, "checks": checks, "checked_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+        checks.append({"name": "sqlite_suchindex", "status": "wird beim ersten Suchlauf erstellt", "records": 0})
 
+    return {
+        "ok": not issues, "issues": issues, "checks": checks,
+        "checked_at": checked_at, "storage": "Firestore (dauerhaft)",
+    }
 
 def create_support_ticket(payload: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
     category = clean_text(payload.get("category"))[:60] or "Allgemein"
