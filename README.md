@@ -2,14 +2,14 @@
 
 ## Starten
 
-Die Streamlit-Anwendung startet über **app.py**:
+Die Streamlit-Anwendung startet über **dropdex_tausch_matcher_app.py**:
 
 ```bash
 pip install -r requirements.txt
-streamlit run app.py
+streamlit run dropdex_tausch_matcher_app.py
 ```
 
-Der frühere Startdateiname `dropdex_tausch_matcher_app.py` bleibt als Weiterleitung erhalten, damit bereits bestehende Streamlit-Deployments mit diesem Dateipfad weiter starten können.
+`app.py` bleibt als Kompatibilitäts-Weiterleitung erhalten, damit bestehende Deployments mit diesem Dateipfad weiterhin starten können.
 
 ## Streamlit-Cloud-Secrets
 
