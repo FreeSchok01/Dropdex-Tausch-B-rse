@@ -49,11 +49,11 @@ def _build_html(user: dict[str, Any]) -> str:
     arrival_style = r"""
 <style id="ddx-login-arrival-v1">
 html.ddx-entering,html.ddx-entering body{overflow:hidden!important}
-html.ddx-entering .app{opacity:0!important;visibility:hidden!important;transform:translateY(28px) scale(.975);filter:blur(12px)}
-#ddx-launch{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,#25245b 0%,#11172d 38%,#070b15 76%);color:#f5f7ff;opacity:1;transform:scale(1);transition:opacity .85s ease,transform .85s cubic-bezier(.2,.8,.2,1),filter .85s ease;font-family:Segoe UI,Inter,Arial,sans-serif}
+html.ddx-entering .app{opacity:0;transform:translateY(28px) scale(.975);filter:blur(12px);animation:ddxEmergencyAppReveal .7s ease 6.8s forwards}
+#ddx-launch{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,#25245b 0%,#11172d 38%,#070b15 76%);color:#f5f7ff;opacity:1;transform:scale(1);transition:opacity .85s ease,transform .85s cubic-bezier(.2,.8,.2,1),filter .85s ease;animation:ddxLaunchFailsafe 8s ease forwards;font-family:Segoe UI,Inter,Arial,sans-serif}
 #ddx-launch:before{content:"";position:absolute;inset:-40%;background:repeating-linear-gradient(90deg,transparent 0 59px,#9ca8ff0b 60px),repeating-linear-gradient(0deg,transparent 0 59px,#9ca8ff0b 60px);transform:perspective(500px) rotateX(62deg) scale(1.8);transform-origin:50% 70%;animation:ddxGridRise 7s linear infinite}
 #ddx-launch:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 28%,#030610b9 100%)}
-#ddx-launch.ddx-out{opacity:0;transform:scale(1.045);filter:blur(12px);pointer-events:none}
+#ddx-launch.ddx-out{opacity:0;transform:scale(1.045);filter:blur(12px);pointer-events:none;animation:none}
 .ddx-skip{position:absolute;z-index:5;right:26px;top:24px;border:1px solid #ffffff36;border-radius:999px;background:#ffffff0b;color:#dce4ff;padding:9px 16px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;backdrop-filter:blur(12px);cursor:pointer}
 .ddx-skip:hover{background:#ffffff1a;border-color:#a99bff}
 .ddx-starfield{position:absolute;inset:0;overflow:hidden}
@@ -94,6 +94,8 @@ html.ddx-entering .app{opacity:0!important;visibility:hidden!important;transform
 @keyframes ddxTitleShine{to{background-position:220% center}}
 @keyframes ddxPanelBuild{from{opacity:0;transform:translateY(24px) scale(.99);filter:blur(7px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}
 @keyframes ddxSideBuild{from{opacity:0;transform:translateX(-28px);filter:blur(6px)}to{opacity:1;transform:translateX(0);filter:blur(0)}}
+@keyframes ddxEmergencyAppReveal{to{opacity:1;transform:none;filter:none}}
+@keyframes ddxLaunchFailsafe{0%,70%{opacity:1}100%{opacity:0;visibility:hidden;transform:scale(1.04)}}
 @media(max-width:700px){.ddx-launch-sub{font-size:12px}.ddx-phases{gap:7px}.ddx-phase{font-size:9px}.ddx-phase-line{width:12px}.ddx-skip{right:12px;top:12px}.ddx-card-stage{transform:scale(.85);margin-bottom:-6px}}
 @media(prefers-reduced-motion:reduce){#ddx-launch:before,.ddx-orbit,.ddx-orbit:after,.ddx-float-card,.ddx-emblem,.ddx-launch-title span,.ddx-starfield i{animation:none!important}.ddx-build-in,.ddx-build-side{animation:none!important}}
 </style>
@@ -182,6 +184,7 @@ html.ddx-entering .app{opacity:0!important;visibility:hidden!important;transform
  }
  document.getElementById('ddx-skip-intro').addEventListener('click',finish);
  if(reduced)window.setTimeout(finish,80);else window.requestAnimationFrame(tick);
+ window.setTimeout(finish,7600); // Fallback: die Oberfläche wird auch bei einem JS-Fehler freigegeben.
 })();
 </script>
 """
@@ -516,6 +519,9 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
                 return {"ok": True, "data": core.group_trade_compare([x.strip() for x in raw_ids.split(",") if x.strip()])}
             if path == "/api/search/settings":
                 return {"ok": True, "data": {"settings": core.load_search_settings(), "autostart": False}}
+            if path == "/api/admin/auto-search":
+                _admin_required(user)
+                return {"ok": True, "data": core.auto_search_status()}
             if path == "/api/admin/tasks":
                 _admin_required(user)
                 return {"ok": True, "data": core.SCRAPER_TASK_MANAGER.snapshot()}
@@ -644,6 +650,8 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
             return {"ok": True, "data": core.SCRAPER_TASK_MANAGER.pause_all()}
         if path == "/api/scrapers/resume":
             return {"ok": True, "data": core.SCRAPER_TASK_MANAGER.resume_all()}
+        if path == "/api/admin/auto-search":
+            return {"ok": True, "data": core.set_auto_search_enabled(bool(body.get("enabled")))}
         if path == "/api/search/settings":
             settings = core.save_search_settings(body.get("settings", body))
             return {"ok": True, "data": {"ok": True, "settings": settings, "message": "Suchauswahl in Firestore gespeichert."}}
@@ -849,6 +857,11 @@ def _tuple_result(result: Any, include_third: bool = False, third_name: str = "i
 
 def render_cloud_ui(user: dict[str, Any]) -> None:
     """Renders the original Dropdex application UI inside a Streamlit component."""
+    # Persistente Automatik nach einem Cloud-Neustart wieder aufnehmen.
+    try:
+        core.ensure_auto_search_supervisor()
+    except Exception:
+        logging.exception("Automatik-Supervisor konnte nicht initialisiert werden")
     _ensure_current_user_profile(user)
     html = _build_html(user)
     processed = st.session_state.setdefault(_PROCESSED_REQUESTS_KEY, set())
