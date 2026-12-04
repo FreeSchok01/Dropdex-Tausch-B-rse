@@ -1,5 +1,4 @@
-beautifulsoup4>=4.12
-pywebview>=5.0
-playwright>=1.46
+streamlit>=1.38
+pandas>=2.0
 requests>=2.31
 firebase-admin>=6.5
