@@ -109,98 +109,158 @@ def _restore_session_from_url() -> None:
 
 
 def _render_center_login() -> None:
-    """Epischer Dropdex-Einstieg mit verzögert eingeblendetem echtem Twitch-Login."""
+    """Cinematic Dropdex TauschBörse intro with delayed Twitch login."""
     st.markdown(
         r"""
         <style>
         @keyframes ddxIntroFade {
-            0%, 72% { opacity: 1; visibility: visible; }
+            0%, 78% { opacity: 1; visibility: visible; }
             100% { opacity: 0; visibility: hidden; }
         }
         @keyframes ddxLogoRise {
-            0% { opacity: 0; transform: translateY(28px) scale(.82) rotateX(22deg); filter: blur(12px); }
-            65% { opacity: 1; transform: translateY(-4px) scale(1.035) rotateX(0); filter: blur(0); }
+            0% { opacity: 0; transform: translateY(36px) scale(.78) rotateX(24deg); filter: blur(16px); }
+            62% { opacity: 1; transform: translateY(-5px) scale(1.035) rotateX(0); filter: blur(0); }
             100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
         }
         @keyframes ddxOrbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes ddxPulse { 0%,100% { transform: scale(.92); opacity: .48; } 50% { transform: scale(1.12); opacity: .9; } }
+        @keyframes ddxOrbitReverse { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+        @keyframes ddxFloatA { 0%,100% { transform: translate3d(0,0,0) rotate(-13deg); } 50% { transform: translate3d(-17px,-24px,0) rotate(-5deg); } }
+        @keyframes ddxFloatB { 0%,100% { transform: translate3d(0,0,0) rotate(13deg); } 50% { transform: translate3d(18px,-19px,0) rotate(6deg); } }
+        @keyframes ddxFloatC { 0%,100% { transform: translate3d(0,0,0) rotate(1deg) scale(1); } 50% { transform: translate3d(0,-16px,0) rotate(-2deg) scale(1.045); } }
+        @keyframes ddxPulse { 0%,100% { opacity: .58; transform: scale(.93); } 50% { opacity: 1; transform: scale(1.1); } }
         @keyframes ddxShimmer { 0% { background-position: -220% 0; } 100% { background-position: 220% 0; } }
+        @keyframes ddxBeam { 0% { transform: translateX(-120%) skewX(-18deg); opacity: 0; } 25% { opacity: .8; } 70% { opacity: .5; } 100% { transform: translateX(220%) skewX(-18deg); opacity: 0; } }
         @keyframes ddxLoginReveal {
-            0% { opacity: 0; transform: translateY(24px) scale(.94); filter: blur(8px); }
-            75% { opacity: 1; transform: translateY(-3px) scale(1.025); filter: blur(0); }
+            0% { opacity: 0; transform: translateY(28px) scale(.92); filter: blur(9px); }
+            72% { opacity: 1; transform: translateY(-4px) scale(1.035); filter: blur(0); }
             100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
         }
         .ddx-intro {
             position: fixed; inset: 0; z-index: 999999; overflow: hidden;
             display: grid; place-items: center; text-align: center;
             background:
-              radial-gradient(ellipse at 50% 45%, rgba(101,65,214,.25), transparent 42%),
-              radial-gradient(ellipse at 18% 82%, rgba(20,184,166,.12), transparent 35%),
-              radial-gradient(ellipse at 82% 18%, rgba(119,75,255,.16), transparent 34%),
-              #070914;
-            animation: ddxIntroFade 7.2s cubic-bezier(.7,0,.2,1) forwards;
+              radial-gradient(ellipse at 50% 48%, rgba(116,76,255,.32), transparent 34%),
+              radial-gradient(ellipse at 15% 82%, rgba(18,210,190,.15), transparent 33%),
+              radial-gradient(ellipse at 87% 14%, rgba(119,75,255,.2), transparent 34%),
+              linear-gradient(135deg,#050610 0%,#0b1020 48%,#080713 100%);
+            animation: ddxIntroFade 8s cubic-bezier(.7,0,.2,1) forwards;
             pointer-events: none;
         }
         .ddx-intro:before, .ddx-intro:after {
-            content:""; position:absolute; width:min(72vw,720px); aspect-ratio:1;
-            border:1px solid rgba(164,139,255,.17); border-radius:50%;
-            box-shadow:0 0 70px rgba(111,75,255,.12), inset 0 0 70px rgba(111,75,255,.08);
-            animation:ddxOrbit 24s linear infinite;
+            content:""; position:absolute; width:min(78vw,850px); aspect-ratio:1;
+            border:1px solid rgba(164,139,255,.2); border-radius:50%;
+            box-shadow:0 0 90px rgba(111,75,255,.16), inset 0 0 100px rgba(111,75,255,.1);
+            animation:ddxOrbit 28s linear infinite;
         }
         .ddx-intro:after {
-            width:min(54vw,540px); border-style:dashed; border-color:rgba(95,226,218,.2);
-            animation-direction:reverse; animation-duration:32s;
+            width:min(59vw,640px); border-style:dashed; border-color:rgba(95,226,218,.22);
+            animation:ddxOrbitReverse 36s linear infinite;
         }
         .ddx-stars {
-            position:absolute; inset:-50%; opacity:.65;
+            position:absolute; inset:-50%; opacity:.75;
             background-image:
               radial-gradient(2px 2px at 12% 18%, #fff 50%, transparent 60%),
-              radial-gradient(1px 1px at 34% 72%, #a99aff 50%, transparent 60%),
+              radial-gradient(1px 1px at 34% 72%, #b8a5ff 50%, transparent 60%),
               radial-gradient(2px 2px at 68% 32%, #fff 50%, transparent 60%),
               radial-gradient(1px 1px at 83% 81%, #72e6dd 50%, transparent 60%),
-              radial-gradient(1px 1px at 52% 12%, #fff 50%, transparent 60%);
-            background-size:370px 310px; animation:ddxOrbit 90s linear infinite;
+              radial-gradient(1px 1px at 52% 12%, #fff 50%, transparent 60%),
+              radial-gradient(2px 2px at 21% 59%, #8d78ff 50%, transparent 60%);
+            background-size:370px 310px; animation:ddxOrbit 100s linear infinite;
         }
-        .ddx-intro-content { position:relative; z-index:2; padding:24px; animation:ddxLogoRise 1.35s cubic-bezier(.16,1,.3,1) both; }
-        .ddx-emblem {
-            width:112px; height:132px; margin:0 auto 26px; display:grid; place-items:center;
-            border-radius:25px; transform:perspective(700px) rotateY(-12deg) rotateX(8deg);
-            background:linear-gradient(145deg,rgba(160,132,255,.28),rgba(17,22,43,.9));
-            border:1px solid rgba(195,177,255,.6);
-            box-shadow:0 0 24px rgba(132,94,255,.55), 0 0 95px rgba(92,64,222,.32), inset 0 1px 0 #ffffff66;
-            animation:ddxPulse 3.2s ease-in-out infinite;
+        .ddx-beam {
+            position:absolute; top:0; bottom:0; left:0; width:24%;
+            background:linear-gradient(90deg,transparent,rgba(168,145,255,.13),rgba(99,231,221,.1),transparent);
+            filter:blur(9px); animation:ddxBeam 5.5s ease-in-out 1.1s infinite;
         }
-        .ddx-emblem span { font-size:62px; filter:drop-shadow(0 8px 18px #8c69ff99); }
+        .ddx-intro-content {
+            position:relative; z-index:2; width:min(760px,94vw); padding:22px 18px 30px;
+            animation:ddxLogoRise 1.5s cubic-bezier(.16,1,.3,1) both;
+        }
+        .ddx-card-stage {
+            position:relative; width:230px; height:174px; margin:0 auto 10px;
+            perspective:900px; filter:drop-shadow(0 22px 35px rgba(0,0,0,.48));
+        }
+        .ddx-card {
+            position:absolute; left:50%; top:13px; width:104px; height:142px;
+            margin-left:-52px; border-radius:15px; overflow:hidden;
+            border:1px solid rgba(216,207,255,.74);
+            background:
+              radial-gradient(circle at 50% 38%,rgba(180,164,255,.45),transparent 40%),
+              linear-gradient(145deg,#292052 0%,#111a31 55%,#102b36 100%);
+            box-shadow:0 0 28px rgba(139,105,255,.34),inset 0 0 0 5px rgba(255,255,255,.045);
+        }
+        .ddx-card:before {
+            content:""; position:absolute; inset:8px; border:1px solid rgba(205,194,255,.35);
+            border-radius:9px; background:repeating-linear-gradient(135deg,transparent 0 12px,rgba(255,255,255,.035) 13px 14px);
+        }
+        .ddx-card:after {
+            content:"✦"; position:absolute; inset:0; display:grid; place-items:center;
+            color:#eeeaff; font-size:57px; text-shadow:0 0 12px #b19dff,0 0 32px #8b70ff;
+        }
+        .ddx-card--left { transform:translateX(-78px) rotate(-17deg) rotateY(18deg); animation:ddxFloatA 4s ease-in-out infinite; }
+        .ddx-card--right { transform:translateX(78px) rotate(17deg) rotateY(-18deg); animation:ddxFloatB 4.6s ease-in-out infinite; }
+        .ddx-card--center { z-index:2; top:0; width:116px; height:158px; margin-left:-58px;
+            border-color:#d8ceff; background:
+              radial-gradient(circle at 50% 42%,rgba(118,232,224,.35),transparent 42%),
+              linear-gradient(145deg,#5945a4 0%,#20214a 54%,#123b4a 100%);
+            box-shadow:0 0 30px rgba(145,113,255,.65),0 0 90px rgba(107,83,255,.3),inset 0 0 0 5px rgba(255,255,255,.07);
+            animation:ddxFloatC 3.8s ease-in-out infinite;
+        }
+        .ddx-card--center:after { font-size:68px; color:#fff; text-shadow:0 0 15px #8bfff0,0 0 38px #ad91ff; }
         .ddx-title {
-            margin:0; color:#fff; font-size:clamp(42px,8vw,82px); line-height:1;
-            font-weight:950; letter-spacing:-.065em;
-            text-shadow:0 0 22px rgba(156,126,255,.75),0 0 70px rgba(104,76,255,.45);
+            margin:7px 0 0; color:#fff; font-size:clamp(43px,8vw,82px); line-height:.94;
+            font-weight:1000; letter-spacing:-.075em;
+            text-shadow:0 0 22px rgba(156,126,255,.8),0 0 75px rgba(104,76,255,.56);
         }
-        .ddx-title em { color:#b8a5ff; font-style:normal; }
-        .ddx-subtitle { margin:18px 0 0; color:#b8bfd5; font-size:clamp(10px,1.5vw,14px);
-            letter-spacing:.28em; font-weight:800; text-transform:uppercase; }
-        .ddx-loading { width:min(250px,60vw); height:3px; margin:34px auto 0; overflow:hidden;
-            border-radius:9px; background:#ffffff18; }
+        .ddx-title em { color:#bbaaff; font-style:normal; }
+        .ddx-market-title {
+            margin:12px 0 0; font-size:clamp(19px,3.8vw,34px); line-height:1;
+            font-weight:950; letter-spacing:.22em; text-transform:uppercase;
+            background:linear-gradient(90deg,#77e9df 5%,#fff 42%,#c2aaff 75%,#77e9df 100%);
+            background-size:220% 100%; -webkit-background-clip:text; background-clip:text;
+            color:transparent; animation:ddxShimmer 3.2s linear infinite;
+            filter:drop-shadow(0 0 15px rgba(132,111,255,.36));
+        }
+        .ddx-subtitle { margin:17px 0 0; color:#c0c6dc; font-size:clamp(10px,1.5vw,14px);
+            letter-spacing:.25em; font-weight:800; text-transform:uppercase; }
+        .ddx-tagline { margin:9px 0 0; color:#7f8ca9; font-size:11px; letter-spacing:.16em; }
+        .ddx-loading { width:min(290px,66vw); height:4px; margin:29px auto 0; overflow:hidden;
+            border-radius:9px; background:#ffffff19; box-shadow:0 0 18px rgba(132,111,255,.18); }
         .ddx-loading:after { content:""; display:block; height:100%; width:42%;
             background:linear-gradient(90deg,transparent,#a99aff,#69e7db,transparent);
-            background-size:220% 100%; animation:ddxShimmer 1.5s linear infinite; }
+            background-size:220% 100%; animation:ddxShimmer 1.35s linear infinite; }
+        .ddx-loading-label { margin-top:10px; color:#67738f; font-size:9px; letter-spacing:.3em; text-transform:uppercase; }
         div[data-testid="stLinkButton"], .stLinkButton {
             opacity:0; transform:translateY(24px) scale(.95);
-            animation:ddxLoginReveal 1.15s cubic-bezier(.16,1,.3,1) 4.15s both;
+            animation:ddxLoginReveal 1.2s cubic-bezier(.16,1,.3,1) 5s both;
+        }
+        @media (max-width:600px) {
+            .ddx-card-stage { transform:scale(.82); margin-bottom:-5px; }
+            .ddx-title { font-size:clamp(40px,14vw,64px); }
+            .ddx-market-title { letter-spacing:.13em; }
+            .ddx-subtitle { letter-spacing:.12em; }
         }
         @media (prefers-reduced-motion: reduce) {
             .ddx-intro { animation:ddxIntroFade .01s linear .01s forwards; }
-            .ddx-intro-content, .ddx-emblem, .ddx-stars, .ddx-intro:before, .ddx-intro:after { animation:none; }
+            .ddx-intro-content, .ddx-card, .ddx-stars, .ddx-beam, .ddx-intro:before, .ddx-intro:after { animation:none; }
             div[data-testid="stLinkButton"], .stLinkButton { opacity:1; transform:none; animation:none; }
         }
         </style>
         <div class="ddx-intro" aria-hidden="true">
           <div class="ddx-stars"></div>
+          <div class="ddx-beam"></div>
           <div class="ddx-intro-content">
-            <div class="ddx-emblem"><span>🎴</span></div>
+            <div class="ddx-card-stage">
+              <div class="ddx-card ddx-card--left"></div>
+              <div class="ddx-card ddx-card--right"></div>
+              <div class="ddx-card ddx-card--center"></div>
+            </div>
             <h1 class="ddx-title">DROP<em>DEX</em></h1>
+            <div class="ddx-market-title">TAUSCHBÖRSE</div>
             <p class="ddx-subtitle">Sammeln · Entdecken · Tauschen</p>
+            <p class="ddx-tagline">DEINE KARTEN · DEINE COMMUNITY · DEIN TRADE</p>
             <div class="ddx-loading"></div>
+            <div class="ddx-loading-label">Dein nächster Tausch beginnt gleich</div>
           </div>
         </div>
         """,
@@ -214,7 +274,7 @@ def _render_center_login() -> None:
             unsafe_allow_html=True,
         )
         st.markdown(
-            "<h3 style='text-align:center; margin-top:0;'>Willkommen bei Dropdex</h3>"
+            "<h3 style='text-align:center; margin-top:0;'>Willkommen bei Dropdex TauschBörse</h3>"
             "<p style='text-align:center; color:#a2a4bd;'>"
             "Deine Sammlung. Deine Tauschpartner. Deine Community.</p>",
             unsafe_allow_html=True,
