@@ -9196,7 +9196,7 @@ def build_html() -> str:
 </section>
 <section id="adminBackupView" class="hidden">
  <div class="panel"><h2 style="margin-top:0">💾 Datenbank & Backups</h2><p class="section-help">Erstellt ein ZIP-Backup der Karten-, Profil-, Sammlungs-, Community- und Supportdaten. Vor jeder Wiederherstellung oder jedem Import wird der gegenwärtige Cloud-Stand automatisch nochmals gesichert.</p><div class="community-actions"><button class="primary" onclick="createBackup()">＋ Backup jetzt erstellen</button><button onclick="loadBackups()">↻ Backup-Liste aktualisieren</button><button onclick="exportData()">↓ Kartenarchiv-JSON exportieren</button><button onclick="runDatabaseCheck()">✓ Datenbank prüfen</button></div>
- <div class="panel" style="margin-top:14px;border:1px solid var(--line);background:rgba(255,255,255,.025)"><h3 style="margin-top:0">📤 PC-Backup in Dropdex übernehmen</h3><p class="section-help">Unterstützt einzelne JSON-Backups und ZIP-Komplettbackups bis 50 MB. Die Daten werden vorab geprüft und anschließend mit dem bestehenden Firestore-Bestand zusammengeführt. Vor dem Import wird automatisch ein Cloud-Sicherheitsbackup erstellt.</p><div class="community-form"><label class="wide">Backup-Datei auswählen<input id="backupUploadFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="previewBackupUpload()"></label><div class="wide community-actions"><button class="primary" id="backupPreviewBtn" onclick="previewBackupUpload()">🔎 Backup prüfen</button><button id="backupImportBtn" onclick="importBackupUpload()" disabled>⬆ Backup jetzt importieren</button></div></div><div id="backupUploadPreview" class="sub" style="margin-top:10px">Noch keine Datei ausgewählt.</div><div id="backupUploadStatus" class="sub" style="margin-top:8px"></div></div>
+ <div class="panel" style="margin-top:14px;border:1px solid var(--line);background:rgba(255,255,255,.025)"><h3 style="margin-top:0">📤 PC-Backup in Dropdex übernehmen</h3><p class="section-help">Unterstützt einzelne JSON-Backups und ZIP-Komplettbackups bis 50 MB. Die Daten werden vorab geprüft und anschließend mit dem bestehenden Firestore-Bestand zusammengeführt. Vor dem Import wird automatisch ein Cloud-Sicherheitsbackup erstellt.</p><div class="community-form"><label class="wide">Backup-Datei auswählen<input id="backupUploadFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="previewBackupUpload()"></label><div class="wide community-actions"><button class="primary" id="backupPreviewBtn" onclick="previewBackupUpload()">🔎 Backup prüfen</button><button id="backupImportBtn" onclick="importBackupUpload()" disabled>⬆ Backup jetzt importieren</button></div></div><div id="backupUploadPreview" class="sub" style="margin-top:10px">Noch keine Datei ausgewählt.</div><div id="backupUploadStatus" class="sub" style="margin-top:8px"></div><div id="backupProgressWrap" hidden style="margin-top:14px;padding:13px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.035)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:9px"><b id="backupProgressTitle">Backup wird verarbeitet …</b><span id="backupProgressPercent" style="font-variant-numeric:tabular-nums">0%</span></div><div style="height:12px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden"><div id="backupProgressFill" style="height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#7668ff,#52d9d0);transition:width .25s ease;box-shadow:0 0 16px #7668ff88"></div></div><div id="backupProgressDetail" class="sub" style="margin-top:8px">Bitte das Fenster geöffnet lassen.</div></div></div>
  <div id="databaseCheckResult" class="sub" style="margin-top:10px"></div><div class="community-actions" style="margin-top:10px"><button class="primary" onclick="runSafeCardDedupe()">🧹 Nachweisbare Dubletten bereinigen</button><button onclick="loadCardDuplicateCandidates()">🔎 Verbleibende Verdachtsfälle anzeigen</button></div><div id="cardDedupeRunResult" class="sub" style="margin-top:10px"></div><div id="cardDuplicateCandidates" class="community-list" style="margin-top:10px"></div><div id="backupStatus" class="sub" style="margin-top:10px"></div></div>
  <div class="panel"><h3>Vorhandene Backups</h3><div id="backupItems" class="community-list"><div class="empty">Noch keine Backups vorhanden.</div></div></div>
 </section>
@@ -9449,30 +9449,72 @@ async function runDatabaseCheck(){try{const d=await api('/api/admin/database/che
 async function runSafeCardDedupe(){const box=$('cardDedupeRunResult');if(!confirm('Nachweisbare Dubletten zusammenführen? Vorher wird automatisch eine Sicherung der Kartenarchiv-Datei erstellt.'))return;box.textContent='Prüfe Karten-IDs, Bilddateien und Deckpositionen …';try{const d=await postJson('/api/admin/database/dedupe',{});box.innerHTML=`<b>${fmt(d.removed)} nachweisbare Dubletten zusammengeführt</b><br>${fmt(d.before)} gespeicherte Datensätze vorher · ${fmt(d.after)} danach<br>${fmt(d.catalog_after)} eindeutige Katalogkarten · ${fmt(d.unassigned)} nicht zugeordnet · Soll ${fmt(d.expected)} · ${fmt(d.over_expected)} über Soll<br>${d.backup?'Sicherung: '+esc(d.backup):'Keine Datenänderung nötig.'}<br>${esc(d.message||'')}`;await loadCardDuplicateCandidates();await refreshState();}catch(e){box.textContent='Bereinigung fehlgeschlagen: '+e.message;}}
 async function loadCardDuplicateCandidates(){try{const d=await api('/api/admin/database/duplicate-candidates');const head=`<div class="info">${fmt(d.groups)} Kandidatengruppen · ${fmt(d.possible_excess_records)} mögliche Mehrfacheinträge · Katalog ${fmt(d.found_cards)} / Soll ${fmt(d.expected_cards)} · gespeichert ${fmt(d.stored_records||d.found_cards)} · ohne aktive Deck-Zuordnung ${fmt(d.unassigned_cards||0)}. ${esc(d.note||'')}</div>`;const rows=(d.items||[]).map(g=>`<div class="community-item" style="align-items:flex-start"><div class="community-item-main"><b>${esc(g.name)} · ${esc(g.rarity)}</b><small>${fmt(g.record_count)} Datensätze · möglicher Überhang ${fmt(g.possible_excess)}<br>${(g.variants||[]).map(v=>`ID ${esc(v.id)} · ${fmt(v.deck_count)} Decks${v.image_url?' · Bild vorhanden':''}`).join('<br>')}</small></div><span class="badge partial">Manuell prüfen</span></div>`).join('');$('cardDuplicateCandidates').innerHTML=head+(rows||'<div class="empty">Keine gleichnamigen Kandidatengruppen gefunden.</div>');}catch(e){$('cardDuplicateCandidates').textContent=e.message;}}
 let backupUploadBase64='',backupUploadFilename='',backupUploadChecked=false;
+let backupProgressTimer=null;
+function setBackupProgress(percent,title,detail){
+ const wrap=$('backupProgressWrap');if(!wrap)return;
+ wrap.hidden=false;
+ const value=Math.max(0,Math.min(100,Number(percent)||0));
+ $('backupProgressFill').style.width=value+'%';
+ $('backupProgressPercent').textContent=Math.round(value)+'%';
+ $('backupProgressTitle').textContent=title||'Backup wird verarbeitet …';
+ $('backupProgressDetail').textContent=detail||'Bitte das Fenster geöffnet lassen.';
+}
+function stopBackupProgress(){if(backupProgressTimer){clearInterval(backupProgressTimer);backupProgressTimer=null;}}
+function startBackupProgress(title,detail){
+ stopBackupProgress();let value=8;
+ setBackupProgress(value,title,detail);
+ backupProgressTimer=setInterval(()=>{
+  value=Math.min(92,value+(value<45?2.2:0.65));
+  setBackupProgress(value,title,detail);
+ },650);
+}
 async function previewBackupUpload(){
- const input=$('backupUploadFile'),file=input?.files?.[0],box=$('backupUploadPreview'),status=$('backupUploadStatus'),btn=$('backupImportBtn');
+ const input=$('backupUploadFile'),file=input?.files?.[0],box=$('backupUploadPreview'),status=$('backupUploadStatus'),btn=$('backupImportBtn'),previewBtn=$('backupPreviewBtn');
  if(!file){box.textContent='Bitte zuerst eine JSON- oder ZIP-Datei auswählen.';return;}
  if(!/\.(json|zip)$/i.test(file.name)){box.textContent='Nur JSON- und ZIP-Dateien werden unterstützt.';return;}
  if(file.size>50*1024*1024){box.textContent='Die Datei ist größer als 50 MB. Bitte das Backup in mehrere Dateien aufteilen.';return;}
- box.textContent='Datei wird gelesen und geprüft …';status.textContent='';btn.disabled=true;backupUploadChecked=false;
+ box.textContent='Datei wird gelesen und geprüft …';status.textContent='';btn.disabled=true;previewBtn.disabled=true;backupUploadChecked=false;
+ $('backupProgressFill').style.background='linear-gradient(90deg,#7668ff,#52d9d0)';
+ startBackupProgress('Backup wird hochgeladen','Datei wird im Browser eingelesen …');
  try{
-  const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('Datei konnte nicht gelesen werden.'));reader.readAsDataURL(file);});
-  const encoded=String(dataUrl).split(',')[1]||'';if(!encoded)throw new Error('Dateiinhalt ist leer.');
+  const encoded=await new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onprogress=event=>{if(event.lengthComputable)setBackupProgress(5+(event.loaded/event.total)*35,'Backup wird hochgeladen','Datei wird eingelesen: '+Math.round(event.loaded/event.total*100)+'%');};
+   reader.onload=()=>resolve(String(reader.result||'').split(',')[1]||'');
+   reader.onerror=()=>reject(new Error('Datei konnte nicht gelesen werden.'));
+   reader.readAsDataURL(file);
+  });
+  if(!encoded)throw new Error('Dateiinhalt ist leer.');
+  setBackupProgress(48,'Backup wird geprüft','Datei wurde übertragen. Die Datenstruktur wird auf dem Server geprüft …');
   const preview=await postJson('/api/admin/backup/import-preview',{filename:file.name,file_base64:encoded});
+  stopBackupProgress();setBackupProgress(100,'Prüfung abgeschlossen','Backup ist lesbar und kann importiert werden.');
   backupUploadBase64=encoded;backupUploadFilename=file.name;backupUploadChecked=true;btn.disabled=false;
   box.innerHTML='<b>Backup erkannt · '+esc(preview.format)+'</b><br>'+esc(preview.filename)+' · '+fmt(preview.files)+' JSON-Datei(en) im Backup<br>'+fmt(preview.cards)+' Karten · '+fmt(preview.decks)+' Decks · '+fmt(preview.profiles)+' Profile · '+fmt(preview.support_tickets)+' Supporttickets<br><span class="sub">Importmodus: Zusammenführen. Vorhandene Datensätze werden nicht pauschal gelöscht oder überschrieben.</span>';
- }catch(e){backupUploadBase64='';backupUploadChecked=false;box.textContent='Backup-Prüfung fehlgeschlagen: '+e.message;status.textContent='';}
+ }catch(e){
+  stopBackupProgress();$('backupProgressFill').style.background='linear-gradient(90deg,#e05252,#f0a35a)';
+  setBackupProgress(100,'Prüfung fehlgeschlagen',e.message);
+  backupUploadBase64='';backupUploadChecked=false;box.textContent='Backup-Prüfung fehlgeschlagen: '+e.message;status.textContent='';
+ }finally{previewBtn.disabled=false;}
 }
 async function importBackupUpload(){
  if(!backupUploadChecked||!backupUploadBase64){$('backupUploadStatus').textContent='Bitte zuerst ein Backup prüfen.';return;}
  if(!confirm('Das geprüfte Backup jetzt mit dem produktiven Dropdex-Cloudbestand zusammenführen? Vorher wird automatisch eine Sicherheitskopie erstellt.'))return;
- const btn=$('backupImportBtn');btn.disabled=true;$('backupUploadStatus').textContent='Sicherheitskopie wird erstellt und Daten werden importiert …';
+ const btn=$('backupImportBtn'),previewBtn=$('backupPreviewBtn'),input=$('backupUploadFile');
+ btn.disabled=true;previewBtn.disabled=true;if(input)input.disabled=true;
+ $('backupUploadStatus').textContent='Der Import wurde gestartet. Bitte das Fenster geöffnet lassen.';
+ $('backupProgressFill').style.background='linear-gradient(90deg,#7668ff,#52d9d0)';
+ startBackupProgress('Import läuft','Die Cloud erstellt zuerst eine Sicherheitskopie und führt danach die Backup-Daten zusammen. Bei großen Backups kann das einige Minuten dauern.');
  try{
   const d=await postJson('/api/admin/backup/import',{filename:backupUploadFilename,file_base64:backupUploadBase64});
+  stopBackupProgress();setBackupProgress(100,'Import erfolgreich abgeschlossen','Die Daten wurden in Dropdex übernommen.');
   const stats=d.result||{};$('backupUploadStatus').textContent=(d.message||'Import abgeschlossen')+(stats.backup?' Sicherheitskopie: '+stats.backup:'')+(stats.cards_added!==undefined?' · '+fmt(stats.cards_added)+' neue Karten · '+fmt(stats.decks_added)+' neue Decks · '+fmt(stats.profiles_processed)+' Profile verarbeitet':'');
   backupUploadBase64='';backupUploadChecked=false;btn.disabled=true;
   await loadBackups();await refreshState();await runDatabaseCheck();
- }catch(e){$('backupUploadStatus').textContent='Import fehlgeschlagen: '+e.message;btn.disabled=false;}
+ }catch(e){
+  stopBackupProgress();$('backupProgressFill').style.background='linear-gradient(90deg,#e05252,#f0a35a)';
+  setBackupProgress(100,'Import fehlgeschlagen',e.message);
+  $('backupUploadStatus').textContent='Import fehlgeschlagen: '+e.message;btn.disabled=false;
+ }finally{previewBtn.disabled=false;if(input)input.disabled=false;}
 }
 async function createBackup(){try{$('backupStatus').textContent='Backup wird erstellt …';const d=await postJson('/api/admin/backup/create',{});$('backupStatus').textContent=`Backup erstellt: ${d.backup.name} · ${(d.backup.bytes/1024).toFixed(1)} KB · ${d.backup.files} Dateien` ;await loadBackups();}catch(e){$('backupStatus').textContent=e.message;}}
 async function loadBackups(){try{const d=await api('/api/admin/backup/list');$('backupItems').innerHTML=d.items.length?d.items.map(b=>`<div class="community-item"><div class="community-item-main"><b>${esc(b.name)}</b><small>${b.created_at?esc(new Date(b.created_at).toLocaleString('de-DE')):'Zeit unbekannt'} · ${(b.bytes/1024).toFixed(1)} KB · ${fmt(b.files)} Dateien ${b.warning?'· '+esc(b.warning):''}</small></div><div class="community-actions"><a class="muted-link" href="/api/admin/backup/download?name=${encodeURIComponent(b.name)}">Download ↗</a><button class="danger" onclick="restoreBackup('${esc(b.name)}')">Wiederherstellen</button></div></div>`).join(''):'<div class="empty">Noch keine lokalen Backups. Erstelle zuerst ein Backup.</div>';}catch(e){$('backupItems').textContent=e.message;}}
