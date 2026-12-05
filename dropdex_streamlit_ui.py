@@ -882,6 +882,20 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
             return {"ok": True, "data": {"ok": True, "backup": core.create_local_backup()}}
         if path == "/api/admin/backup/restore":
             return _tuple_result(core.restore_local_backup(core.clean_text(body.get("name"))))
+        if path in {"/api/admin/backup/import-preview", "/api/admin/backup/import"}:
+            encoded = body.get("file_base64")
+            filename = core.clean_text(body.get("filename"))[:180]
+            if not isinstance(encoded, str) or not filename:
+                return {"ok": False, "error": "Bitte eine JSON- oder ZIP-Backupdatei auswählen."}
+            if len(encoded) > 16 * 1024 * 1024:
+                return {"ok": False, "error": "Die Upload-Datei ist zu groß (maximal 12 MB)."}
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+            except Exception:
+                return {"ok": False, "error": "Die hochgeladene Datei konnte nicht gelesen werden."}
+            if path.endswith("import-preview"):
+                return {"ok": True, "data": core.preview_uploaded_backup(raw, filename)}
+            return _tuple_result(core.import_uploaded_backup(raw, filename))
         if path == "/api/support/tickets":
             ticket_payload = dict(body)
             ticket_payload["twitch_id"] = user.get("twitch_id")
