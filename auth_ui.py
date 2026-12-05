@@ -45,6 +45,46 @@ BOOTSTRAP_SUPPORTER_TWITCH_IDS: Set[str] = {
 }
 
 
+def _show_database_error(exc: Exception, context: str = "Anmeldung") -> None:
+    """Zeigt bei Firestore-Quota-Fehlern den dynamischen Tages-Reset in deutscher Zeit."""
+    from datetime import datetime, time as datetime_time, timedelta
+    from zoneinfo import ZoneInfo
+
+    details = f"{type(exc).__name__} {exc}".lower()
+    quota_error = any(term in details for term in (
+        "resourceexhausted", "resource exhausted", "quota exceeded",
+        "quota_failure", "daily quota", "maximum number of"
+    ))
+
+    if quota_error:
+        now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
+        next_reset_pt = datetime.combine(
+            now_pt.date() + (timedelta(days=1) if now_pt.time() >= datetime_time(0, 0) else timedelta()),
+            datetime_time.min,
+            tzinfo=ZoneInfo("America/Los_Angeles"),
+        )
+        reset_de = next_reset_pt.astimezone(ZoneInfo("Europe/Berlin"))
+        st.error(
+            "🚧 **Dropdex ist gerade stark ausgelastet**\n\n"
+            "Das tägliche kostenlose Firebase-/Firestore-Kontingent ist ausgeschöpft. "
+            "Anmeldung und Registrierung sind deshalb vorübergehend nicht möglich. "
+            "Bitte versuche es nach der täglichen Aktualisierung erneut."
+        )
+        st.info(
+            f"🕒 **Voraussichtlicher Kontingent-Reset: {reset_de:%d.%m.%Y um %H:%M Uhr} "
+            "deutscher Zeit**"
+        )
+    else:
+        st.error(
+            f"🚧 **Die Dropdex-Datenbank ist momentan nicht erreichbar.** "
+            f"{context} konnte gerade nicht abgeschlossen werden. "
+            "Bitte versuche es in einigen Minuten erneut."
+        )
+
+    if st.button("🔄 Erneut versuchen", key="retry_database_error"):
+        st.rerun()
+
+
 def _handle_oauth_callback() -> None:
     """Wird bei jedem Rerun aufgerufen; reagiert nur, wenn Twitch uns per
     Redirect ?code=...&state=... zurückgeschickt hat."""
@@ -426,7 +466,7 @@ def render_login_gate() -> bool:
         db.init_db()
     except Exception:  # noqa: BLE001
         logging.exception("Dropdex-Firestore konnte nicht initialisiert werden")
-        st.error("Die Datenbank ist gerade nicht erreichbar. Bitte versuche es später erneut.")
+        _show_database_error(Exception("Firestore konnte nicht initialisiert werden"), "Der Seitenaufruf")
         return False
 
     # Die Bereinigung ist nicht Teil der Anmeldung und darf einen Login nicht blockieren.
@@ -439,7 +479,7 @@ def render_login_gate() -> bool:
         _handle_oauth_callback()
     except Exception:  # noqa: BLE001
         logging.exception("Twitch-Anmeldung konnte wegen eines Datenbankfehlers nicht abgeschlossen werden")
-        st.error("Die Anmeldung konnte gerade nicht abgeschlossen werden, weil die Datenbank ausgelastet ist. Bitte erneut versuchen.")
+        _show_database_error(Exception("Twitch-Callback/Firestore-Fehler; Details siehe Server-Log"), "Die Anmeldung")
         return False
 
     if not _restore_session_from_url():
