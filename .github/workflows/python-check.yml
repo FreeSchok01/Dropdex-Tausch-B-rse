@@ -85,6 +85,43 @@ jobs:
               assert next(iter(deck_collection.values()))["is_event"] is True, "Deck checkpoint did not merge later metadata"
           finally:
               dropdex_cloud_store._client = original_store_client
+
+          # The full catalogue must be served from the Firestore live cache,
+          # not streamed again each time the short in-process DB cache expires.
+          original_store_client = dropdex_cloud_store._client
+          original_watched = dropdex_cloud_store.fb.watched
+          original_watched_query = dropdex_cloud_store.fb.watched_query
+          class DummyFirestoreCollection:
+              def __init__(self, name):
+                  self.name = name
+              def document(self, key):
+                  return (self.name, key)
+          class DummyFirestoreClient:
+              def collection(self, name):
+                  return DummyFirestoreCollection(name)
+          try:
+              watch_calls = []
+              query_calls = []
+              dropdex_cloud_store._client = DummyFirestoreClient
+              dropdex_cloud_store.fb.watched = lambda ref: (watch_calls.append(ref) or {"version": 9})
+              def fake_watched_query(key, make_query):
+                  query_calls.append(key)
+                  return {
+                      "dropdex_cloud_catalog_cards": [("card-doc", {"id": "card-1", "meta": {"x": 1}})],
+                      "dropdex_cloud_catalog_decks": [("deck-doc", {"id": "deck-1", "site_deck_id": "site-1"})],
+                  }[key]
+              dropdex_cloud_store.fb.watched_query = fake_watched_query
+              cached_catalog = dropdex_cloud_store.load_catalog_db()
+              assert cached_catalog["version"] == 9, "Catalog metadata did not use Firestore watched cache"
+              assert len(cached_catalog["cards"]) == 1 and len(cached_catalog["decks"]) == 1, "Catalog live-cache records missing"
+              assert set(query_calls) == {"dropdex_cloud_catalog_cards", "dropdex_cloud_catalog_decks"}, "Catalog collections were not served through watched queries"
+              cached_catalog["cards"][0]["meta"]["x"] = 2
+              assert not fake_watched_query("dropdex_cloud_catalog_cards", None)[0][1]["meta"]["x"] == 2, "Catalog cache data was not copied before normalization"
+          finally:
+              dropdex_cloud_store._client = original_store_client
+              dropdex_cloud_store.fb.watched = original_watched
+              dropdex_cloud_store.fb.watched_query = original_watched_query
+
           import dropdex_cloud_core as core
           from dropdex_streamlit_ui import _build_html, _dispatch_api
 
