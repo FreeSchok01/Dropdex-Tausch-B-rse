@@ -887,8 +887,8 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
             filename = core.clean_text(body.get("filename"))[:180]
             if not isinstance(encoded, str) or not filename:
                 return {"ok": False, "error": "Bitte eine JSON- oder ZIP-Backupdatei auswählen."}
-            if len(encoded) > 16 * 1024 * 1024:
-                return {"ok": False, "error": "Die Upload-Datei ist zu groß (maximal 12 MB)."}
+            if len(encoded) > 68 * 1024 * 1024:
+                return {"ok": False, "error": "Die Upload-Datei ist zu groß (maximal 50 MB)."}
             try:
                 raw = base64.b64decode(encoded, validate=True)
             except Exception:
