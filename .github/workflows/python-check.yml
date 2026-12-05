@@ -157,6 +157,55 @@ jobs:
           finally:
               maintenance.is_maintenance_mode, maintenance.set_maintenance_mode = original_maintenance_get, original_maintenance_set
 
+          import auth_ui, db
+          core_source = inspect.getsource(core.run_catalog_sync)
+          assert "pending_deck_checkpoints" in core_source, "Deck scan does not use a bounded checkpoint buffer"
+          assert "save_catalog_deck_checkpoints(batch)" in core_source, "Deck scan must flush only pending changes"
+          assert "save_catalog_deck_checkpoints(list(collected.values()))" not in core_source, "Deck scan would rewrite the growing full catalogue on every checkpoint"
+          assert "def _restore_session_from_url() -> bool" in inspect.getsource(auth_ui), "Session restore must report temporary backend failures"
+          assert "Firestore vorübergehend ausgelastet" in inspect.getsource(auth_ui._restore_session_from_url), "Session restore does not handle Firestore resource exhaustion"
+          assert "_SESSION_CACHE" in inspect.getsource(db.get_user_by_session_token), "Successful session lookups are not cached"
+
+          # A successfully restored session must not require another Firestore read
+          # during the same process (e.g. ordinary Streamlit reruns).
+          class SessionSnapshot:
+              exists = True
+              def to_dict(self):
+                  return {"twitch_id": "ci-session-user", "expires_at": "2099-01-01T00:00:00+00:00"}
+          class SessionDocument:
+              def __init__(self, owner):
+                  self.owner = owner
+              def get(self):
+                  self.owner.reads += 1
+                  return SessionSnapshot()
+          class SessionCollection:
+              def __init__(self, owner):
+                  self.owner = owner
+              def document(self, _token):
+                  return SessionDocument(self.owner)
+          class SessionFirestore:
+              def __init__(self):
+                  self.reads = 0
+              def collection(self, _name):
+                  return SessionCollection(self)
+          old_db_client = db._fs
+          old_user_lookup = db.get_user_by_twitch_id
+          old_session_cache = dict(db._SESSION_CACHE)
+          try:
+              fake_session_fs = SessionFirestore()
+              db._fs = lambda: fake_session_fs
+              db.get_user_by_twitch_id = lambda _uid: {"id": 1, "twitch_id": "ci-session-user"}
+              db._SESSION_CACHE.clear()
+              token = "ci-session-cache-token"
+              assert db.get_user_by_session_token(token)["id"] == 1
+              assert db.get_user_by_session_token(token)["id"] == 1
+              assert fake_session_fs.reads == 1, "Repeated session restore caused duplicate Firestore document reads"
+          finally:
+              db._fs = old_db_client
+              db.get_user_by_twitch_id = old_user_lookup
+              db._SESSION_CACHE.clear()
+              db._SESSION_CACHE.update(old_session_cache)
+
           original_auto_status, original_auto_set = core.auto_search_status, core.set_auto_search_enabled
           try:
               core.auto_search_status = lambda: {"enabled": False, "playwright_available": True, "catalog_running": False}
