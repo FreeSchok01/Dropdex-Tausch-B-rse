@@ -122,7 +122,7 @@ jobs:
           maintenance_source = inspect.getsource(auth_ui._render_maintenance_page)
           assert "Sorry, wir warten gerade die Seite." in maintenance_source, "Public maintenance message missing"
           assert "Admin-Anmeldung mit Twitch" in maintenance_source, "Admin Twitch login missing from maintenance page"
-          assert "maintenance_enabled and not user" in inspect.getsource(auth_ui.render_login_gate), "Unauthenticated public maintenance gate missing"
+          assert "maintenance_enabled and (not user or not user.get(\"is_admin\"))" in inspect.getsource(auth_ui.render_login_gate), "Maintenance mode must block non-admin users"
           assert 'maintenance.is_maintenance_mode() and not user["is_admin"]' in inspect.getsource(auth_ui.render_login_gate), "Non-admin maintenance access guard missing"
           assert "const __dropdexServerAuthBootstrap =" in rendered, "Server-side auth bootstrap missing"
           assert "window.refreshDropdexAuth(false);" not in rendered, "Blocking duplicate auth request remains"
