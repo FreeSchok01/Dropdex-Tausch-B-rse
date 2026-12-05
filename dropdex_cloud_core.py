@@ -8549,8 +8549,6 @@ def _parse_uploaded_backup(raw: bytes, filename: str) -> dict[str, Any]:
                     parts = Path(item.filename).parts
                     if item.filename.startswith(("/", "\\")) or ".." in parts:
                         raise ValueError("Das ZIP-Backup enthält einen ungültigen Dateipfad.")
-                    if item.file_size > 30 * 1024 * 1024:
-                        raise ValueError("Eine Datei im ZIP-Backup ist größer als 30 MB.")
                 candidates = sorted(
                     (item for item in infos if item.filename.lower().endswith(".json")),
                     key=lambda item: (0 if Path(item.filename).name.lower() in {
