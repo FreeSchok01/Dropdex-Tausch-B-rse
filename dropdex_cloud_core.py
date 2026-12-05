@@ -9471,7 +9471,7 @@ async function importBackupUpload(){
  const btn=$('backupImportBtn');btn.disabled=true;$('backupUploadStatus').textContent='Sicherheitskopie wird erstellt und Daten werden importiert …';
  try{
   const d=await postJson('/api/admin/backup/import',{filename:backupUploadFilename,file_base64:backupUploadBase64});
-  $('backupUploadStatus').textContent=(d.message||'Import abgeschlossen')+(d.backup?' Sicherheitskopie: '+d.backup:'')+(d.cards_added!==undefined?' · '+fmt(d.cards_added)+' neue Karten · '+fmt(d.decks_added)+' neue Decks · '+fmt(d.profiles_processed)+' Profile verarbeitet':'');
+  const stats=d.result||{};$('backupUploadStatus').textContent=(d.message||'Import abgeschlossen')+(stats.backup?' Sicherheitskopie: '+stats.backup:'')+(stats.cards_added!==undefined?' · '+fmt(stats.cards_added)+' neue Karten · '+fmt(stats.decks_added)+' neue Decks · '+fmt(stats.profiles_processed)+' Profile verarbeitet':'');
   backupUploadBase64='';backupUploadChecked=false;btn.disabled=true;
   await loadBackups();await refreshState();await runDatabaseCheck();
  }catch(e){$('backupUploadStatus').textContent='Import fehlgeschlagen: '+e.message;btn.disabled=false;}
