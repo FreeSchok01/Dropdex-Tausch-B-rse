@@ -8,6 +8,7 @@ ephemeral Streamlit Cloud filesystem.
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import zlib
@@ -126,20 +127,32 @@ def _catalog_record_id(value: str) -> str:
 
 
 def load_catalog_db() -> dict[str, Any]:
+    """Lädt den Katalog aus den Firestore-Live-Caches statt die Voll-Collections
+    bei jedem Cache-Ablauf erneut zu streamen.
+
+    Die Live-Listener lesen den Anfangsbestand einmal und liefern danach Änderungen
+    aus Firestore. fb.watched_query erneuert die Listener periodisch; dadurch werden
+    tausende Karten nicht bei jedem Streamlit-Rerun erneut gelesen.
+    """
     fs = _client()
-    meta_snap = fs.collection("dropdex_cloud_catalog_meta").document("state").get()
-    meta = meta_snap.to_dict() if meta_snap.exists else {}
-    cards = []
-    decks = []
-    for snap in fs.collection("dropdex_cloud_catalog_cards").stream():
-        data = snap.to_dict() or {}
-        if data.get("id"):
-            cards.append(data)
-    for snap in fs.collection("dropdex_cloud_catalog_decks").stream():
-        data = snap.to_dict() or {}
-        if data.get("id") or data.get("site_deck_id"):
-            decks.append(data)
-    result = dict(meta)
+    meta = fb.watched(fs.collection("dropdex_cloud_catalog_meta").document("state"))
+    cards = [
+        copy.deepcopy(data)
+        for _doc_id, data in fb.watched_query(
+            "dropdex_cloud_catalog_cards",
+            lambda: fs.collection("dropdex_cloud_catalog_cards"),
+        )
+        if isinstance(data, dict) and data.get("id")
+    ]
+    decks = [
+        copy.deepcopy(data)
+        for _doc_id, data in fb.watched_query(
+            "dropdex_cloud_catalog_decks",
+            lambda: fs.collection("dropdex_cloud_catalog_decks"),
+        )
+        if isinstance(data, dict) and (data.get("id") or data.get("site_deck_id"))
+    ]
+    result = dict(meta or {})
     result["cards"] = cards
     result["decks"] = decks
     return result
