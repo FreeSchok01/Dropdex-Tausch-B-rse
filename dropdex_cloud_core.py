@@ -8464,6 +8464,251 @@ def restore_local_backup(name: str) -> tuple[bool, str]:
         logging.exception("Cloud-Backup-Wiederherstellung fehlgeschlagen")
         return False, f"Cloud-Backup konnte nicht wiederhergestellt werden: {exc}"
 
+
+
+def _backup_merge_value(current: Any, incoming: Any, field: str = "") -> Any:
+    """Führt Backup-Daten additiv zusammen. Bestehende Werte bleiben erhalten;
+    Listen werden anhand fachlicher IDs zusammengeführt statt blind angehängt."""
+    if current is None or current == "" or current == [] or current == {}:
+        return copy.deepcopy(incoming)
+    if incoming is None or incoming == "" or incoming == [] or incoming == {}:
+        return copy.deepcopy(current)
+    if isinstance(current, dict) and isinstance(incoming, dict):
+        result = copy.deepcopy(current)
+        for key, value in incoming.items():
+            if key in result:
+                result[key] = _backup_merge_value(result[key], value, str(key))
+            else:
+                result[key] = copy.deepcopy(value)
+        return result
+    if isinstance(current, list) and isinstance(incoming, list):
+        result = copy.deepcopy(current)
+        positions: dict[str, int] = {}
+        for index, item in enumerate(result):
+            if isinstance(item, dict):
+                identity = _backup_item_identity(item)
+                if identity:
+                    positions[identity] = index
+        for item in incoming:
+            if isinstance(item, dict):
+                identity = _backup_item_identity(item)
+                if identity and identity in positions:
+                    pos = positions[identity]
+                    result[pos] = _backup_merge_value(result[pos], item, field)
+                    continue
+                if identity:
+                    positions[identity] = len(result)
+            if item not in result:
+                result.append(copy.deepcopy(item))
+        return result
+    if field in {"quantity", "duplicate_copies", "owned_card_copies"}:
+        try:
+            return max(int(current), int(incoming))
+        except (TypeError, ValueError):
+            return current
+    # Bestehende produktive Werte nicht durch einen möglicherweise älteren PC-Stand ersetzen.
+    return copy.deepcopy(current)
+
+
+def _backup_item_identity(item: dict[str, Any]) -> str:
+    for key in ("site_deck_id", "card_key", "card_id", "uid", "ticket_id", "offer_id", "plan_id", "rule_id", "id"):
+        value = item.get(key)
+        if value not in (None, ""):
+            return key + ":" + str(value)
+    if item.get("deck_id") is not None and item.get("index") is not None:
+        return "deck-slot:" + str(item.get("deck_id")) + ":" + str(item.get("index"))
+    return ""
+
+
+def _parse_uploaded_backup(raw: bytes, filename: str) -> dict[str, Any]:
+    """Liest JSON-Backups oder ZIP-Archive. Begrenzte Dateigröße und ZIP-Prüfung."""
+    if not isinstance(raw, bytes) or not raw:
+        raise ValueError("Die hochgeladene Datei ist leer.")
+    if len(raw) > 12 * 1024 * 1024:
+        raise ValueError("Die Datei ist größer als 12 MB. Bitte das Backup komprimieren oder aufteilen.")
+    name = clean_text(filename).lower()
+    objects: list[dict[str, Any]] = []
+    if name.endswith(".json") or raw.lstrip().startswith((b"{", b"[")):
+        try:
+            parsed = json.loads(raw.decode("utf-8-sig"))
+        except Exception as exc:
+            raise ValueError("Die JSON-Datei ist beschädigt oder nicht UTF-8-kodiert.") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("Das JSON-Backup muss ein Datenobjekt enthalten.")
+        objects.append(parsed)
+    elif name.endswith(".zip") or raw[:4] == b"PK\x03\x04":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as archive:
+                infos = [item for item in archive.infolist() if not item.is_dir()]
+                if len(infos) > 500:
+                    raise ValueError("Das ZIP-Backup enthält zu viele Dateien (maximal 500).")
+                total = sum(max(0, item.file_size) for item in infos)
+                if total > 100 * 1024 * 1024:
+                    raise ValueError("Das entpackte ZIP-Backup ist größer als 100 MB.")
+                for item in infos:
+                    parts = Path(item.filename).parts
+                    if item.filename.startswith(("/", "\\")) or ".." in parts:
+                        raise ValueError("Das ZIP-Backup enthält einen ungültigen Dateipfad.")
+                    if item.file_size > 30 * 1024 * 1024:
+                        raise ValueError("Eine Datei im ZIP-Backup ist größer als 30 MB.")
+                candidates = sorted(
+                    (item for item in infos if item.filename.lower().endswith(".json")),
+                    key=lambda item: (0 if Path(item.filename).name.lower() in {
+                        "dropdex_cloud_backup.json", "backup.json", "kartenarchiv.json"
+                    } else 1, item.filename.lower()),
+                )
+                for item in candidates:
+                    try:
+                        parsed = json.loads(archive.read(item).decode("utf-8-sig"))
+                    except Exception:
+                        continue
+                    if isinstance(parsed, dict):
+                        objects.append(parsed)
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Die ZIP-Datei ist beschädigt oder kein gültiges ZIP-Archiv.") from exc
+    else:
+        raise ValueError("Bitte eine .json- oder .zip-Datei hochladen.")
+
+    if not objects:
+        raise ValueError("Im Backup wurde keine lesbare JSON-Datendatei gefunden.")
+
+    result: dict[str, Any] = {"archive": {}, "user_collections": {"version": 1, "users": {}},
+                              "community": {}, "scraped_users": {}, "new_users": [],
+                              "support_tickets": [], "search_settings": {}}
+    archive_found = False
+    for obj in objects:
+        source = obj
+        nested = obj.get("archive") or obj.get("database") or obj.get("db") or obj.get("kartenarchiv")
+        if isinstance(nested, dict):
+            source = nested
+            archive_found = True
+        if isinstance(source.get("cards"), list) or isinstance(source.get("decks"), list):
+            result["archive"] = _backup_merge_value(result["archive"], source)
+            archive_found = True
+        for key in ("user_collections", "community", "scraped_users", "new_users", "support_tickets", "search_settings"):
+            value = obj.get(key)
+            if value is not None:
+                if key == "user_collections" and isinstance(value, dict) and "users" not in value:
+                    value = {"version": 1, "users": value}
+                result[key] = _backup_merge_value(result[key], value, key)
+        # Separate files in a ZIP may contain a plain profile map.
+        if "users" in obj and isinstance(obj.get("users"), dict) and not obj.get("archive"):
+            result["user_collections"] = _backup_merge_value(
+                result["user_collections"], {"version": 1, "users": obj["users"]}, "user_collections"
+            )
+    if not archive_found:
+        raise ValueError("Das Backup enthält weder ein Kartenarchiv noch eine erkennbare Dropdex-Datenbank.")
+    result["_source_files"] = len(objects)
+    return result
+
+
+def preview_uploaded_backup(raw: bytes, filename: str) -> dict[str, Any]:
+    payload = _parse_uploaded_backup(raw, filename)
+    archive = payload.get("archive") or {}
+    collections = payload.get("user_collections") or {}
+    users = collections.get("users", {}) if isinstance(collections, dict) else {}
+    community = payload.get("community") or {}
+    return {
+        "filename": clean_text(filename),
+        "format": "ZIP" if clean_text(filename).lower().endswith(".zip") else "JSON",
+        "files": safe_int(payload.get("_source_files")),
+        "cards": len(archive.get("cards", [])) if isinstance(archive.get("cards"), list) else 0,
+        "decks": len(archive.get("decks", [])) if isinstance(archive.get("decks"), list) else 0,
+        "profiles": len(users) if isinstance(users, dict) else 0,
+        "community_sections": sum(1 for value in community.values() if value),
+        "support_tickets": len(payload.get("support_tickets", [])) if isinstance(payload.get("support_tickets"), list) else 0,
+    }
+
+
+def import_uploaded_backup(raw: bytes, filename: str) -> tuple[bool, str, dict[str, Any] | None]:
+    """Importiert PC-Backups additiv in Firestore; erstellt vorher eine Cloud-Sicherung."""
+    global USER_COLLECTION_DATA, COMMUNITY_DATA, USER_NEW_LOG, SUPPORT_TICKETS, _CLOUD_DB_CACHE, _CLOUD_DB_CACHE_AT
+    try:
+        payload = _parse_uploaded_backup(raw, filename)
+        incoming_archive = payload.get("archive") or {}
+        incoming_cards = incoming_archive.get("cards", []) if isinstance(incoming_archive.get("cards"), list) else []
+        incoming_decks = incoming_archive.get("decks", []) if isinstance(incoming_archive.get("decks"), list) else []
+        if not incoming_cards and not incoming_decks:
+            raise ValueError("Das Backup enthält keine Karten oder Decks.")
+
+        # Sicherheitskopie des aktuellen produktiven Firestore-Stands vor jeder Änderung.
+        safety_backup = create_local_backup()
+
+        current_archive = load_db()
+        merged_archive = _backup_merge_value(current_archive, incoming_archive)
+        merged_archive["cards"] = _backup_merge_value(
+            current_archive.get("cards", []), incoming_cards, "cards"
+        )
+        merged_archive["decks"] = _backup_merge_value(
+            current_archive.get("decks", []), incoming_decks, "decks"
+        )
+        # Globale IDs bleiben eindeutig; gleiche Karte in mehreren Decks behält ihre Referenzen.
+        save_db(merged_archive)
+
+        incoming_collections = payload.get("user_collections") or {}
+        incoming_users = incoming_collections.get("users", {}) if isinstance(incoming_collections, dict) else {}
+        with USER_COLLECTION_LOCK:
+            current_users = USER_COLLECTION_DATA.setdefault("users", {})
+            imported_profiles = 0
+            for uid, record in incoming_users.items() if isinstance(incoming_users, dict) else []:
+                sid = clean_text(uid)
+                if not sid or not isinstance(record, dict):
+                    continue
+                previous = current_users.get(sid, {})
+                merged_record = _backup_merge_value(previous, record)
+                current_users[sid] = merged_record
+                cloud_store.save_user_collection(sid, merged_record)
+                imported_profiles += 1
+            USER_COLLECTION_DATA["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+
+        incoming_community = payload.get("community") or {}
+        if isinstance(incoming_community, dict):
+            COMMUNITY_DATA = _backup_merge_value(COMMUNITY_DATA, incoming_community)
+            cloud_store.save_community(COMMUNITY_DATA)
+
+        incoming_scraped = payload.get("scraped_users") or {}
+        if isinstance(incoming_scraped, dict):
+            current_scraped = USER_STATE.setdefault("found_users", {})
+            USER_STATE["found_users"] = _backup_merge_value(current_scraped, incoming_scraped)
+            cloud_store.save_scraped_users(USER_STATE["found_users"])
+
+        incoming_new = payload.get("new_users") or []
+        known_new = {(str(row[0]), str(row[2])) for row in USER_NEW_LOG if isinstance(row, (list, tuple)) and len(row) >= 3}
+        for row in incoming_new if isinstance(incoming_new, list) else []:
+            if isinstance(row, (list, tuple)) and len(row) >= 3:
+                item = (str(row[0]), str(row[1]), str(row[2]))
+                if (item[0], item[2]) not in known_new:
+                    USER_NEW_LOG.append(item)
+                    cloud_store.append_new_users([item])
+                    known_new.add((item[0], item[2]))
+
+        incoming_tickets = payload.get("support_tickets") or []
+        known_tickets = {clean_text(item.get("id")) for item in SUPPORT_TICKETS if isinstance(item, dict)}
+        for ticket in incoming_tickets if isinstance(incoming_tickets, list) else []:
+            if isinstance(ticket, dict) and clean_text(ticket.get("id")) not in known_tickets:
+                cloud_store.save_support_ticket(ticket)
+                SUPPORT_TICKETS.append(ticket)
+                known_tickets.add(clean_text(ticket.get("id")))
+
+        if isinstance(payload.get("search_settings"), dict) and payload["search_settings"]:
+            save_search_settings(_backup_merge_value(load_search_settings(), payload["search_settings"]))
+
+        schedule_search_index_rebuild(5.0)
+        _CLOUD_DB_CACHE = copy.deepcopy(merged_archive)
+        _CLOUD_DB_CACHE_AT = time.monotonic()
+        result = {
+            "backup": safety_backup.get("name", ""),
+            "cards_added": max(0, len(merged_archive.get("cards", [])) - len(current_archive.get("cards", []))),
+            "cards_total": len(merged_archive.get("cards", [])),
+            "decks_added": max(0, len(merged_archive.get("decks", [])) - len(current_archive.get("decks", []))),
+            "decks_total": len(merged_archive.get("decks", [])),
+            "profiles_processed": imported_profiles,
+        }
+        return True, "Backup wurde mit dem bestehenden Dropdex-Cloudbestand zusammengeführt. Vorher wurde eine Sicherheitskopie erstellt.", result
+    except Exception as exc:
+        logging.exception("Dropdex-Backupimport fehlgeschlagen")
+        return False, f"Backupimport fehlgeschlagen: {clean_text(exc)[:500]}", None
+
 def rebuild_search_index(db_snapshot: dict[str, Any] | None = None) -> dict[str, int]:
     """Baut einen abgeleiteten SQLite-Suchindex aus den JSON-Masterdaten neu auf."""
     db = db_snapshot if isinstance(db_snapshot, dict) else load_db()
