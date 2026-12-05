@@ -42,8 +42,9 @@ _USERS_KEY = "users"
 
 # Erfolgreich gelesene Sessions werden pro Prozess kurz im Speicher gehalten. Das
 # vermeidet einen zusätzlichen Firestore-Dokument-Read bei jedem Streamlit-Rerun.
-_SESSION_CACHE: Dict[str, Dict[str, Any]] = {}
+_SESSION_CACHE: Dict[str, tuple[float, Dict[str, Any]]] = {}
 _SESSION_CACHE_MAX = 5000
+_SESSION_CACHE_TTL = 60.0
 
 # Eigene Daten (nur der Nutzer selbst ändert sie) werden gecacht und bei eigenen Änderungen geleert.
 _fav_cache: Dict[int, List[Dict[str, Any]]] = {}
@@ -294,32 +295,27 @@ def create_session(twitch_id: str) -> str:
         "expires_at": (now + timedelta(days=SESSION_LIFETIME_DAYS)).isoformat(timespec="seconds"),
     }
     _fs().collection("sessions").document(token).set(session_data)
-    _SESSION_CACHE[token] = dict(session_data)
-    if len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
-        for old_token, old_data in list(_SESSION_CACHE.items()):
-            try:
-                expired = datetime.fromisoformat(old_data.get("expires_at", "")) < _utc_now()
-            except (TypeError, ValueError):
-                expired = True
-            if expired or len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
-                _SESSION_CACHE.pop(old_token, None)
+    _SESSION_CACHE[token] = (time.monotonic(), dict(session_data))
+    while len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
+        _SESSION_CACHE.pop(next(iter(_SESSION_CACHE)))
     return token
 
 
 def get_user_by_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
     if not token:
         return None
-    d = _SESSION_CACHE.get(token)
-    if d is None:
+    cached = _SESSION_CACHE.get(token)
+    if cached and time.monotonic() - cached[0] <= _SESSION_CACHE_TTL:
+        d = cached[1]
+    else:
+        _SESSION_CACHE.pop(token, None)
         snap = _fs().collection("sessions").document(token).get()
         if not snap.exists:
             return None
         d = snap.to_dict() or {}
-        _SESSION_CACHE[token] = dict(d)
-        if len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
-            oldest = next(iter(_SESSION_CACHE), None)
-            if oldest:
-                _SESSION_CACHE.pop(oldest, None)
+        _SESSION_CACHE[token] = (time.monotonic(), dict(d))
+        while len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
+            _SESSION_CACHE.pop(next(iter(_SESSION_CACHE)))
     try:
         if datetime.fromisoformat(d["expires_at"]) < _utc_now():
             delete_session(token)
