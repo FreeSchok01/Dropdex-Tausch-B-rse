@@ -163,7 +163,7 @@ jobs:
           assert "save_catalog_deck_checkpoints(batch)" in core_source, "Deck scan must flush only pending changes"
           assert "save_catalog_deck_checkpoints(list(collected.values()))" not in core_source, "Deck scan would rewrite the growing full catalogue on every checkpoint"
           assert "def _restore_session_from_url() -> bool" in inspect.getsource(auth_ui), "Session restore must report temporary backend failures"
-          assert "Firestore vorübergehend ausgelastet" in inspect.getsource(auth_ui._restore_session_from_url), "Session restore does not handle Firestore resource exhaustion"
+          assert "vorübergehend ausgelastet ist" in inspect.getsource(auth_ui._restore_session_from_url), "Session restore does not handle Firestore resource exhaustion"
           assert "_SESSION_CACHE" in inspect.getsource(db.get_user_by_session_token), "Successful session lookups are not cached"
 
           # A successfully restored session must not require another Firestore read
