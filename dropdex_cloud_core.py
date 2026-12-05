@@ -9196,7 +9196,7 @@ def build_html() -> str:
 </section>
 <section id="adminBackupView" class="hidden">
  <div class="panel"><h2 style="margin-top:0">💾 Datenbank & Backups</h2><p class="section-help">Erstellt ein ZIP-Backup der Karten-, Profil-, Sammlungs-, Community- und Supportdaten. Vor jeder Wiederherstellung oder jedem Import wird der gegenwärtige Cloud-Stand automatisch nochmals gesichert.</p><div class="community-actions"><button class="primary" onclick="createBackup()">＋ Backup jetzt erstellen</button><button onclick="loadBackups()">↻ Backup-Liste aktualisieren</button><button onclick="exportData()">↓ Kartenarchiv-JSON exportieren</button><button onclick="runDatabaseCheck()">✓ Datenbank prüfen</button></div>
- <div class="panel" style="margin-top:14px;border:1px solid var(--line);background:rgba(255,255,255,.025)"><h3 style="margin-top:0">📤 PC-Backup in Dropdex übernehmen</h3><p class="section-help">Unterstützt einzelne JSON-Backups und ZIP-Komplettbackups bis 50 MB. Die Daten werden vorab geprüft und anschließend mit dem bestehenden Firestore-Bestand zusammengeführt. Vor dem Import wird automatisch ein Cloud-Sicherheitsbackup erstellt.</p><div class="community-form"><label class="wide">Backup-Datei auswählen<input id="backupUploadFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="previewBackupUpload()"></label><div class="wide community-actions"><button class="primary" id="backupPreviewBtn" onclick="previewBackupUpload()">🔎 Backup prüfen</button><button id="backupImportBtn" onclick="importBackupUpload()" disabled>⬆ Backup jetzt importieren</button></div></div><div id="backupUploadPreview" class="sub" style="margin-top:10px">Noch keine Datei ausgewählt.</div><div id="backupUploadStatus" class="sub" style="margin-top:8px"></div><div id="backupProgressWrap" hidden style="margin-top:14px;padding:13px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.035)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:9px"><b id="backupProgressTitle">Backup wird verarbeitet …</b><span id="backupProgressPercent" style="font-variant-numeric:tabular-nums">0%</span></div><div style="height:12px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden"><div id="backupProgressFill" style="height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#7668ff,#52d9d0);transition:width .25s ease;box-shadow:0 0 16px #7668ff88"></div></div><div id="backupProgressDetail" class="sub" style="margin-top:8px">Bitte das Fenster geöffnet lassen.</div></div></div>
+ <div class="panel" style="margin-top:14px;border:1px solid var(--line);background:rgba(255,255,255,.025)"><h3 style="margin-top:0">📤 PC-Backup in Dropdex übernehmen</h3><p class="section-help">Unterstützt einzelne JSON-Backups und ZIP-Komplettbackups bis 50 MB. Die Daten werden vorab geprüft und anschließend mit dem bestehenden Firestore-Bestand zusammengeführt. Vor dem Import wird automatisch ein Cloud-Sicherheitsbackup erstellt.</p><div class="community-form"><label class="wide">Backup-Datei auswählen<input id="backupUploadFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="previewBackupUpload()"></label><div class="wide community-actions"><button class="primary" id="backupPreviewBtn" onclick="previewBackupUpload()">🔎 Backup prüfen</button><button id="backupImportBtn" onclick="importBackupUpload()" disabled>⬆ Backup jetzt importieren</button></div></div><div id="backupUploadPreview" class="sub" style="margin-top:10px">Noch keine Datei ausgewählt.</div><div id="backupUploadStatus" class="sub" style="margin-top:8px"></div><style>@keyframes ddxBackupSweep{0%{transform:translateX(-130%)}100%{transform:translateX(320%)}}</style><div id="backupProgressWrap" hidden style="margin-top:14px;padding:13px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.035)"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:9px"><b id="backupProgressTitle">Backup wird verarbeitet …</b><span id="backupProgressPercent" style="font-variant-numeric:tabular-nums">0%</span></div><div style="height:12px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden"><div id="backupProgressFill" style="height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#7668ff,#52d9d0);transition:width .25s ease;box-shadow:0 0 16px #7668ff88"></div></div><div id="backupProgressDetail" class="sub" style="margin-top:8px">Bitte das Fenster geöffnet lassen.</div></div></div>
  <div id="databaseCheckResult" class="sub" style="margin-top:10px"></div><div class="community-actions" style="margin-top:10px"><button class="primary" onclick="runSafeCardDedupe()">🧹 Nachweisbare Dubletten bereinigen</button><button onclick="loadCardDuplicateCandidates()">🔎 Verbleibende Verdachtsfälle anzeigen</button></div><div id="cardDedupeRunResult" class="sub" style="margin-top:10px"></div><div id="cardDuplicateCandidates" class="community-list" style="margin-top:10px"></div><div id="backupStatus" class="sub" style="margin-top:10px"></div></div>
  <div class="panel"><h3>Vorhandene Backups</h3><div id="backupItems" class="community-list"><div class="empty">Noch keine Backups vorhanden.</div></div></div>
 </section>
@@ -9454,6 +9454,8 @@ function setBackupProgress(percent,title,detail){
  const wrap=$('backupProgressWrap');if(!wrap)return;
  wrap.hidden=false;
  const value=Math.max(0,Math.min(100,Number(percent)||0));
+ $('backupProgressFill').style.animation='none';
+ $('backupProgressFill').style.transform='translateX(0)';
  $('backupProgressFill').style.width=value+'%';
  $('backupProgressPercent').textContent=Math.round(value)+'%';
  $('backupProgressTitle').textContent=title||'Backup wird verarbeitet …';
@@ -9461,12 +9463,15 @@ function setBackupProgress(percent,title,detail){
 }
 function stopBackupProgress(){if(backupProgressTimer){clearInterval(backupProgressTimer);backupProgressTimer=null;}}
 function startBackupProgress(title,detail){
- stopBackupProgress();let value=8;
- setBackupProgress(value,title,detail);
- backupProgressTimer=setInterval(()=>{
-  value=Math.min(92,value+(value<45?2.2:0.65));
-  setBackupProgress(value,title,detail);
- },650);
+ stopBackupProgress();
+ const wrap=$('backupProgressWrap');if(!wrap)return;
+ wrap.hidden=false;
+ const fill=$('backupProgressFill');
+ fill.style.width='34%';fill.style.transform='translateX(-130%)';
+ fill.style.animation='ddxBackupSweep 1.4s ease-in-out infinite';
+ $('backupProgressPercent').textContent='läuft';
+ $('backupProgressTitle').textContent=title||'Backup wird verarbeitet …';
+ $('backupProgressDetail').textContent=detail||'Bitte das Fenster geöffnet lassen.';
 }
 async function previewBackupUpload(){
  const input=$('backupUploadFile'),file=input?.files?.[0],box=$('backupUploadPreview'),status=$('backupUploadStatus'),btn=$('backupImportBtn'),previewBtn=$('backupPreviewBtn');
