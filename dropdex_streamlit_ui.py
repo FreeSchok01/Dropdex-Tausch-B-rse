@@ -895,7 +895,7 @@ def _dispatch_api(request: dict[str, Any], user: dict[str, Any]) -> dict[str, An
                 return {"ok": False, "error": "Die hochgeladene Datei konnte nicht gelesen werden."}
             if path.endswith("import-preview"):
                 return {"ok": True, "data": core.preview_uploaded_backup(raw, filename)}
-            return _tuple_result(core.import_uploaded_backup(raw, filename))
+            return _tuple_result(core.import_uploaded_backup(raw, filename), include_third=True, third_name="result")
         if path == "/api/support/tickets":
             ticket_payload = dict(body)
             ticket_payload["twitch_id"] = user.get("twitch_id")
