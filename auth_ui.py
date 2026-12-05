@@ -455,7 +455,9 @@ def render_login_gate() -> bool:
         maintenance_enabled = maintenance.is_maintenance_mode()
     except Exception:  # noqa: BLE001
         logging.exception("Dropdex-Wartungsstatus konnte nicht aus Firestore gelesen werden")
-        maintenance_enabled = False
+        # Fail closed: normale Nutzer erhalten bei unbekanntem Wartungsstatus
+        # keinen Zugriff; ein bereits authentifizierter Admin bleibt arbeitsfähig.
+        maintenance_enabled = not bool(user and user.get("is_admin"))
     if maintenance_enabled and (not user or not user.get("is_admin")):
         _render_maintenance_page(show_admin_login=not bool(user))
         return False
