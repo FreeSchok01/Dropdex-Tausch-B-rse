@@ -258,9 +258,9 @@ function __ddxPump() {
   const timer = setTimeout(() => {
     __ddxPending.delete(item.id);
     __ddxInFlight = false;
-    item.reject(new Error('Zeitüberschreitung bei der Cloud-Anfrage: ' + item.url));
+    item.reject(new Error('Zeitüberschreitung nach 5 Minuten bei der Cloud-Anfrage: ' + item.url));
     __ddxPump();
-  }, 90000);
+  }, 300000);
   __ddxPending.set(item.id, {
     resolve: value => { clearTimeout(timer); __ddxInFlight = false; item.resolve(value); __ddxPump(); },
     reject: error => { clearTimeout(timer); __ddxInFlight = false; item.reject(error); __ddxPump(); }
