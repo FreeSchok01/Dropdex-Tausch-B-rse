@@ -16,6 +16,7 @@ Verbindet db.py + twitch_auth.py zu fertigen Streamlit-Bausteinen:
 
 from typing import Any, Dict, Set
 import html as html_lib
+import logging
 
 import streamlit as st
 
@@ -91,21 +92,33 @@ def _handle_oauth_callback() -> None:
     st.rerun()
 
 
-def _restore_session_from_url() -> None:
-    """Loggt automatisch ein, wenn die URL noch ein gültiges ?session=... Token trägt
-    (z.B. nach einem Reload/F5) und noch kein Nutzer im session_state steckt."""
+def _restore_session_from_url() -> bool:
+    """Stellt die URL-Session wieder her; temporäre Firestore-Fehler beenden nicht die App."""
     if st.session_state.get("auth_user"):
-        return
+        return True
     token = st.query_params.get("session")
     if not token:
-        return
-    user = db.get_user_by_session_token(token)
+        return True
+    try:
+        user = db.get_user_by_session_token(token)
+    except Exception:  # noqa: BLE001
+        # ResourceExhausted/UNAVAILABLE sind vorübergehende Backend-Probleme.
+        # Das Token bleibt absichtlich in der URL und wird nicht als ungültig gelöscht.
+        logging.exception("Dropdex-Session konnte vorübergehend nicht aus Firestore geladen werden")
+        st.warning(
+            "Deine gespeicherte Anmeldung kann gerade nicht geprüft werden, weil Firestore "
+            "vorübergehend ausgelastet ist. Deine Sitzung bleibt erhalten. Bitte versuche es erneut."
+        )
+        if st.button("🔄 Erneut versuchen", key="retry_session_restore"):
+            st.rerun()
+        return False
     if user:
         st.session_state["auth_user"] = user
         st.session_state["session_token"] = token
     else:
-        # Token abgelaufen/ungültig -> aus der URL entfernen
+        # Nur ein sicher als ungültig/abgelaufen bestätigtes Token entfernen.
         st.query_params.clear()
+    return True
 
 
 def _render_center_login() -> None:
@@ -409,25 +422,53 @@ def render_login_gate() -> bool:
         True  -> Nutzer ist eingeloggt und NICHT gesperrt -> App darf rendern
         False -> Nutzer ist ausgeloggt ODER gesperrt -> main() sollte returnen
     """
-    db.init_db()
-    db.delete_expired_sessions()
-    _handle_oauth_callback()
-    _restore_session_from_url()
+    try:
+        db.init_db()
+    except Exception:  # noqa: BLE001
+        logging.exception("Dropdex-Firestore konnte nicht initialisiert werden")
+        st.error("Die Datenbank ist gerade nicht erreichbar. Bitte versuche es später erneut.")
+        return False
+
+    # Die Bereinigung ist nicht Teil der Anmeldung und darf einen Login nicht blockieren.
+    try:
+        db.delete_expired_sessions()
+    except Exception:  # noqa: BLE001
+        logging.exception("Abgelaufene Dropdex-Sessions konnten nicht bereinigt werden")
+
+    try:
+        _handle_oauth_callback()
+    except Exception:  # noqa: BLE001
+        logging.exception("Twitch-Anmeldung konnte wegen eines Datenbankfehlers nicht abgeschlossen werden")
+        st.error("Die Anmeldung konnte gerade nicht abgeschlossen werden, weil die Datenbank ausgelastet ist. Bitte erneut versuchen.")
+        return False
+
+    if not _restore_session_from_url():
+        return False
 
     user = st.session_state.get("auth_user")
 
     # Während der Wartung bleibt die Seite öffentlich erreichbar; nicht angemeldete
     # Besucher sehen die Wartungsanimation und einen ausschließlich für Admins
-    # gedachten Twitch-Login. Die Admin-Rolle wird nach dem OAuth-Callback erneut
-    # serverseitig aus der Kontodatenbank geprüft.
-    if maintenance.is_maintenance_mode() and not user:
+    # gedachten Twitch-Login. Bei einem Firestore-Ausfall bleibt der sichere Login-Gate
+    # geschlossen; es wird niemals aus einem Fehler ein Admin- oder Nutzerzugang abgeleitet.
+    try:
+        maintenance_enabled = maintenance.is_maintenance_mode()
+    except Exception:  # noqa: BLE001
+        logging.exception("Dropdex-Wartungsstatus konnte nicht aus Firestore gelesen werden")
+        maintenance_enabled = False
+    if maintenance_enabled and not user:
         _render_maintenance_page(show_admin_login=True)
         return False
 
     # Status frisch aus der DB nachladen (ein Admin könnte ihn inzwischen
     # geändert haben, z.B. gerade eben gesperrt).
     if user:
-        fresh = db.get_user_by_twitch_id(user["twitch_id"])
+        try:
+            fresh = db.get_user_by_twitch_id(user["twitch_id"])
+        except Exception:  # noqa: BLE001
+            logging.exception("Dropdex-Kontostatus konnte nicht aus Firestore geprüft werden")
+            st.error("Dein Kontostatus kann gerade nicht geprüft werden, weil die Datenbank ausgelastet ist. Bitte erneut versuchen.")
+            return False
         if fresh:
             user = fresh
             st.session_state["auth_user"] = user
