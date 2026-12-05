@@ -40,6 +40,11 @@ _last_touch: Dict[int, float] = {}
 # immer aktuell. Eigene Schreibzugriffe werden sofort per fb.wq_patch() eingetragen.
 _USERS_KEY = "users"
 
+# Erfolgreich gelesene Sessions werden pro Prozess kurz im Speicher gehalten. Das
+# vermeidet einen zusätzlichen Firestore-Dokument-Read bei jedem Streamlit-Rerun.
+_SESSION_CACHE: Dict[str, Dict[str, Any]] = {}
+_SESSION_CACHE_MAX = 5000
+
 # Eigene Daten (nur der Nutzer selbst ändert sie) werden gecacht und bei eigenen Änderungen geleert.
 _fav_cache: Dict[int, List[Dict[str, Any]]] = {}
 _hist_cache: Dict[Any, List[Dict[str, Any]]] = {}
@@ -283,21 +288,38 @@ def is_user_online(last_seen: Optional[str]) -> bool:
 def create_session(twitch_id: str) -> str:
     token = secrets.token_urlsafe(32)
     now = _utc_now()
-    _fs().collection("sessions").document(token).set({
+    session_data = {
         "twitch_id": str(twitch_id),
         "created_at": now.isoformat(timespec="seconds"),
         "expires_at": (now + timedelta(days=SESSION_LIFETIME_DAYS)).isoformat(timespec="seconds"),
-    })
+    }
+    _fs().collection("sessions").document(token).set(session_data)
+    _SESSION_CACHE[token] = dict(session_data)
+    if len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
+        for old_token, old_data in list(_SESSION_CACHE.items()):
+            try:
+                expired = datetime.fromisoformat(old_data.get("expires_at", "")) < _utc_now()
+            except (TypeError, ValueError):
+                expired = True
+            if expired or len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
+                _SESSION_CACHE.pop(old_token, None)
     return token
 
 
 def get_user_by_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
     if not token:
         return None
-    snap = _fs().collection("sessions").document(token).get()
-    if not snap.exists:
-        return None
-    d = snap.to_dict()
+    d = _SESSION_CACHE.get(token)
+    if d is None:
+        snap = _fs().collection("sessions").document(token).get()
+        if not snap.exists:
+            return None
+        d = snap.to_dict() or {}
+        _SESSION_CACHE[token] = dict(d)
+        if len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
+            oldest = next(iter(_SESSION_CACHE), None)
+            if oldest:
+                _SESSION_CACHE.pop(oldest, None)
     try:
         if datetime.fromisoformat(d["expires_at"]) < _utc_now():
             delete_session(token)
@@ -309,6 +331,7 @@ def get_user_by_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
 
 def delete_session(token: Optional[str]) -> None:
     if token:
+        _SESSION_CACHE.pop(token, None)
         _fs().collection("sessions").document(token).delete()
 
 
