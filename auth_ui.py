@@ -464,9 +464,9 @@ def render_login_gate() -> bool:
     """
     try:
         db.init_db()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         logging.exception("Dropdex-Firestore konnte nicht initialisiert werden")
-        _show_database_error(Exception("Firestore konnte nicht initialisiert werden"), "Der Seitenaufruf")
+        _show_database_error(exc, "Der Seitenaufruf")
         return False
 
     # Die Bereinigung ist nicht Teil der Anmeldung und darf einen Login nicht blockieren.
@@ -477,9 +477,9 @@ def render_login_gate() -> bool:
 
     try:
         _handle_oauth_callback()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         logging.exception("Twitch-Anmeldung konnte wegen eines Datenbankfehlers nicht abgeschlossen werden")
-        _show_database_error(Exception("Twitch-Callback/Firestore-Fehler; Details siehe Server-Log"), "Die Anmeldung")
+        _show_database_error(exc, "Die Anmeldung")
         return False
 
     if not _restore_session_from_url():
