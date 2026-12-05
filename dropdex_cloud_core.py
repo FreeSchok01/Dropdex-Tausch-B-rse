@@ -8524,8 +8524,8 @@ def _parse_uploaded_backup(raw: bytes, filename: str) -> dict[str, Any]:
     """Liest JSON-Backups oder ZIP-Archive. Begrenzte Dateigröße und ZIP-Prüfung."""
     if not isinstance(raw, bytes) or not raw:
         raise ValueError("Die hochgeladene Datei ist leer.")
-    if len(raw) > 12 * 1024 * 1024:
-        raise ValueError("Die Datei ist größer als 12 MB. Bitte das Backup komprimieren oder aufteilen.")
+    if len(raw) > 50 * 1024 * 1024:
+        raise ValueError("Die Upload-Datei ist größer als 50 MB. Bitte das Backup in mehrere Dateien aufteilen.")
     name = clean_text(filename).lower()
     objects: list[dict[str, Any]] = []
     if name.endswith(".json") or raw.lstrip().startswith((b"{", b"[")):
@@ -9196,7 +9196,7 @@ def build_html() -> str:
 </section>
 <section id="adminBackupView" class="hidden">
  <div class="panel"><h2 style="margin-top:0">💾 Datenbank & Backups</h2><p class="section-help">Erstellt ein ZIP-Backup der Karten-, Profil-, Sammlungs-, Community- und Supportdaten. Vor jeder Wiederherstellung oder jedem Import wird der gegenwärtige Cloud-Stand automatisch nochmals gesichert.</p><div class="community-actions"><button class="primary" onclick="createBackup()">＋ Backup jetzt erstellen</button><button onclick="loadBackups()">↻ Backup-Liste aktualisieren</button><button onclick="exportData()">↓ Kartenarchiv-JSON exportieren</button><button onclick="runDatabaseCheck()">✓ Datenbank prüfen</button></div>
- <div class="panel" style="margin-top:14px;border:1px solid var(--line);background:rgba(255,255,255,.025)"><h3 style="margin-top:0">📤 PC-Backup in Dropdex übernehmen</h3><p class="section-help">Unterstützt JSON-Backups und ZIP-Komplettbackups bis 12 MB. Die Daten werden vorab geprüft und anschließend mit dem bestehenden Firestore-Bestand zusammengeführt. Vor dem Import wird automatisch ein Cloud-Sicherheitsbackup erstellt.</p><div class="community-form"><label class="wide">Backup-Datei auswählen<input id="backupUploadFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="previewBackupUpload()"></label><div class="wide community-actions"><button class="primary" id="backupPreviewBtn" onclick="previewBackupUpload()">🔎 Backup prüfen</button><button id="backupImportBtn" onclick="importBackupUpload()" disabled>⬆ Backup jetzt importieren</button></div></div><div id="backupUploadPreview" class="sub" style="margin-top:10px">Noch keine Datei ausgewählt.</div><div id="backupUploadStatus" class="sub" style="margin-top:8px"></div></div>
+ <div class="panel" style="margin-top:14px;border:1px solid var(--line);background:rgba(255,255,255,.025)"><h3 style="margin-top:0">📤 PC-Backup in Dropdex übernehmen</h3><p class="section-help">Unterstützt einzelne JSON-Backups und ZIP-Komplettbackups bis 50 MB. Die Daten werden vorab geprüft und anschließend mit dem bestehenden Firestore-Bestand zusammengeführt. Vor dem Import wird automatisch ein Cloud-Sicherheitsbackup erstellt.</p><div class="community-form"><label class="wide">Backup-Datei auswählen<input id="backupUploadFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="previewBackupUpload()"></label><div class="wide community-actions"><button class="primary" id="backupPreviewBtn" onclick="previewBackupUpload()">🔎 Backup prüfen</button><button id="backupImportBtn" onclick="importBackupUpload()" disabled>⬆ Backup jetzt importieren</button></div></div><div id="backupUploadPreview" class="sub" style="margin-top:10px">Noch keine Datei ausgewählt.</div><div id="backupUploadStatus" class="sub" style="margin-top:8px"></div></div>
  <div id="databaseCheckResult" class="sub" style="margin-top:10px"></div><div class="community-actions" style="margin-top:10px"><button class="primary" onclick="runSafeCardDedupe()">🧹 Nachweisbare Dubletten bereinigen</button><button onclick="loadCardDuplicateCandidates()">🔎 Verbleibende Verdachtsfälle anzeigen</button></div><div id="cardDedupeRunResult" class="sub" style="margin-top:10px"></div><div id="cardDuplicateCandidates" class="community-list" style="margin-top:10px"></div><div id="backupStatus" class="sub" style="margin-top:10px"></div></div>
  <div class="panel"><h3>Vorhandene Backups</h3><div id="backupItems" class="community-list"><div class="empty">Noch keine Backups vorhanden.</div></div></div>
 </section>
@@ -9453,7 +9453,7 @@ async function previewBackupUpload(){
  const input=$('backupUploadFile'),file=input?.files?.[0],box=$('backupUploadPreview'),status=$('backupUploadStatus'),btn=$('backupImportBtn');
  if(!file){box.textContent='Bitte zuerst eine JSON- oder ZIP-Datei auswählen.';return;}
  if(!/\.(json|zip)$/i.test(file.name)){box.textContent='Nur JSON- und ZIP-Dateien werden unterstützt.';return;}
- if(file.size>12*1024*1024){box.textContent='Die Datei ist größer als 12 MB. Bitte komprimieren oder aufteilen.';return;}
+ if(file.size>50*1024*1024){box.textContent='Die Datei ist größer als 50 MB. Bitte das Backup in mehrere Dateien aufteilen.';return;}
  box.textContent='Datei wird gelesen und geprüft …';status.textContent='';btn.disabled=true;backupUploadChecked=false;
  try{
   const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('Datei konnte nicht gelesen werden.'));reader.readAsDataURL(file);});
