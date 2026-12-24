@@ -1,0 +1,30 @@
+{
+  "shards-01": {
+    "name": "The Wanderer",
+    "deck": "Shards of Eternity",
+    "rarity": "Common",
+    "number": "1/32",
+    "image": "https://dropdex.de/images/cards/the-wanderer.png"
+  },
+  "shards-05": {
+    "name": "Mushroom Spirit",
+    "deck": "Shards of Eternity",
+    "rarity": "Common",
+    "number": "5/32",
+    "image": "https://dropdex.de/images/cards/mushroom-spirit.png"
+  },
+  "winter-02": {
+    "name": "Tee Stunde",
+    "deck": "Winter-Crew Weihnachtsedition",
+    "rarity": "Shiny",
+    "number": "2/5",
+    "image": "https://dropdex.de/images/cards/tee-stunde.png"
+  },
+  "halloween-03": {
+    "name": "Vantastisch",
+    "deck": "Legends of the Night",
+    "rarity": "Shiny",
+    "number": "3/5",
+    "image": "https://dropdex.de/images/cards/vantastisch.png"
+  }
+}

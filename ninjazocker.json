@@ -1,0 +1,15 @@
+{
+  "user": "Ninjazocker",
+  "slug": "ninjazocker",
+  "dropdex_url": "https://dropdex.de/de/u/ninjazocker",
+  "discord_id": "987654321098765432",
+  "updated_at": "2026-12-24T17:00:00Z",
+  "have_duplicates": [
+    "shards-05",
+    "halloween-03"
+  ],
+  "need": [
+    "shards-01",
+    "winter-02"
+  ]
+}
